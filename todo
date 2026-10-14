@@ -1,0 +1,6 @@
+>>Need to ask gpt to give you state of art concepts used:
+e.g. in minishell - AST instead of linkedlist
+>>Understand this argument
+????NAT traversal: Clients can usually make outbound connections to a server without needing publicly reachable listening ports???? -- relate to NAT - and to networking ports
+>>follow ./gpt_guide before starting
+
