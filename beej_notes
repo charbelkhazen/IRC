@@ -54,3 +54,27 @@ But the difference is:
 - Client: Usually calls only connect(). The OS automatically assigns a suitable local IP and an available temporary port (called an ephemeral port).
 Server: Usually chooses a fixed, known port (e.g., 6667) so clients can find it.
 Client: Can use any available port because the server learns the client's IP and port automatically when the connection is established.
+
+
+Understanding getaddrinfo
+So getaddrinfo does create a linkedlist on heap which must be freed later on (using some free - wraped function given by API)
+
+It does not add to linked list it creates one
+
+You input to it ip, port as well as hint which is a addrinfo struct containing partial information (optional however) that help building the linked list. It handles internally dns resolving (no need to input ip) as well as port resolving (can input service name rather than port)
+
+DNS can be performed using some server (if set in /etc/resolv.conf)
+And linked list with more than one node is likely to appear when there are more than one ips associates to the given domain name
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+One domain name can resolve to multiple IP addresses.
+For example, DNS might contain:
+example.com → 192.0.2.10
+example.com → 192.0.2.20
+example.com → 192.0.2.30
+Why?
+- Load balancing: Distribute traffic across multiple servers.
+- Redundancy: Provide alternative servers if one fails (though DNS alone doesn't guarantee failover).
+- Geographic routing: Direct users to nearby servers.
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+Important: DNS can return several IP addresses, but the client typically selects one to establish a TCP connection
