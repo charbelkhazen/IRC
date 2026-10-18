@@ -2,77 +2,27 @@
 
 Goal: A server that receives text from a client and sends the exact same text back.
 
-### 1. Understand the workflow
-
-```
-SERVER                         CLIENT
-  socket()                       |
-     ↓                           |
-  bind()                         |
-     ↓                           |
-  listen()                       |
-     ↓                           |
-  accept() ←──── connect() ──────|
-     ↓                           |
-  recv()  ←──── message ─────────|
-     ↓                           |
-  send()  ───── echo ───────────→|
-     ↓                           |
-  close()                        |
-```
-
-### 2. Implement it yourself
-
-Create `server.cpp` using these functions, in order:
-
-| Function   | Purpose                       |
-| ---------- | ----------------------------- |
-| `socket()` | Create a TCP socket           |
-| `bind()`   | Associate it with port 6667   |
-| `listen()` | Allow incoming connections    |
-| `accept()` | Accept one client             |
-| `recv()`   | Receive bytes from the client |
-| `send()`   | Send those bytes back         |
-| `close()`  | Close sockets                 |
-
-Relevant headers: `<sys/socket.h>`, `<netinet/in.h>`, `<unistd.h>`, `<cstring>`.
-
-Start with one client, blocking sockets, and no `poll()`.
-
 ### 3. Compile and test
-
 Compile:
-
-```
 g++ -Wall -Wextra -Werror -std=c++98 server.cpp -o echo
-```
 
 Terminal 1:
 
-```
 ./echo
-```
 
 Terminal 2:
 
-```
 nc 127.0.0.1 6667
-```
 
 Type `hello`. Your server should return `hello`.
 
 ### 4. Improve incrementally
-
 Once it works:
-
 1. Keep receiving messages until the client disconnects.
 2. Handle `recv() == 0` (client disconnected).
 3. Handle errors from system calls.
 4. Support multiple sequential clients.
 5. Finally, introduce `poll()` and nonblocking sockets for simultaneous clients.
-
 Key concepts to investigate while coding: socket file descriptors, `sockaddr_in`, network byte order (`htons()`), TCP byte streams, and blocking I/O.
-
 Useful reference: [Beej's Guide to Network Programming](https://beej.us/guide/bgnet/html/?utm_source=chatgpt.com) — sections 5.2–5.10.
-
 Don't copy a complete server implementation. Build it one system call at a time and inspect its behavior.

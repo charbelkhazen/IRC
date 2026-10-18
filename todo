@@ -4,3 +4,6 @@ e.g. in minishell - AST instead of linkedlist
 ????NAT traversal: Clients can usually make outbound connections to a server without needing publicly reachable listening ports???? -- relate to NAT - and to networking ports
 >>follow ./gpt_guide before starting
 >>Finish ./beej_paragraphs
+
+>>For now:
+
