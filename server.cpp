@@ -3,6 +3,9 @@
 #include <sys/socket.h>
 #include <netdb.h>
 #include <string.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 int main(int ac, char *av[])
 {
@@ -19,12 +22,26 @@ int main(int ac, char *av[])
 	{ std::cerr << gai_strerror(status) << std::endl; return (1); }
 
 	struct addrinfo *tmp;
-
+	char ipstr[INET6_ADDRSTRLEN];
 	tmp = res;
 	while (tmp)
 	{
-		inet_ntop(tmp->ai_family, addr, ipstr, sizeof ipstr);
-		std::cout<< ((sockaddr_in *) tmp->ai_addr)->sin_addr.s_addr;
+		void *addr;
+		const char *ipver;
+		if (tmp->ai_family == AF_INET)
+		{
+			struct sockaddr_in *ipv4 = (struct sockaddr_in *)tmp->ai_addr;
+			addr = &(ipv4->sin_addr);
+			ipver = "IPv4";
+		}
+		else
+		{
+			struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)tmp->ai_addr;
+			addr = &(ipv6->sin6_addr);
+			ipver = "IPv6";
+		}
+		inet_ntop(tmp->ai_family, addr, ipstr, sizeof(ipstr));
+		std::cout << ipver << ": " << ipstr << std::endl;
 		tmp = tmp->ai_next;
 	}
 
