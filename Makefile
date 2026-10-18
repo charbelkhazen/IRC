@@ -1,0 +1,2 @@
+app:
+	c++ server.cpp
