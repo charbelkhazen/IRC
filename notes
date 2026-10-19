@@ -3,3 +3,9 @@ Discovery: Clients don't need to know one another's IP addresses.
 ????NAT traversal: Clients can usually make outbound connections to a server without needing publicly reachable listening ports????
 Channels: The server manages membership and distributes messages.
 Permissions: The server enforces channel operators, bans, invitations, etc.
+
+------------
+Important:
+recv returns 0 if connection is closed
+(-1 err, bytes receives for bytes received)
+return value of recv can be used for loop control

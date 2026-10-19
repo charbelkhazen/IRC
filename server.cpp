@@ -8,6 +8,8 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 
+#define BUFF_SIZE 1024
+
 // prints "label: ip:port" for an IPv4 or IPv6 socket address
 void printAddr(const char *label, struct sockaddr *sa)
 {
@@ -67,14 +69,15 @@ int main(int ac, char *av[])
 
 	printAddr("Client", (struct sockaddr *)&their_addr);
 
-	char buf[1000];
-	//memset((void *)buf, 0, 1000);
-
+	char buf[BUFF_SIZE];
 	int bytes_rec, bytes_sent;
-
-	bytes_rec = recv(clientfd, buf, 1000, 0);
-	std::cout<<"This is the received buf: "<<buf<<std::endl;
-	bytes_sent = send(clientfd, buf,strlen(buf), 0);
+	memset((void *)buf, 0, BUFF_SIZE);
+	while ((bytes_rec = recv(clientfd, buf, BUFF_SIZE, 0)) > 0)
+	{
+		std::cout<<"This is the received buf: "<<buf<<std::endl;
+		bytes_sent = send(clientfd, buf,strlen(buf), 0);
+		memset((void *)buf, 0, BUFF_SIZE);
+	}
 
 	freeaddrinfo(res);
 }

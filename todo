@@ -6,4 +6,6 @@ e.g. in minishell - AST instead of linkedlist
 >>Finish ./beej_paragraphs
 
 >>For now:
-
+Make it loop
+Make it size agnostic
+TRY ON SOME OTHER IP (!! E.G. SOME INTERNET ip WITH SOME OTHER DEVICE)
