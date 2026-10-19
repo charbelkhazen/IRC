@@ -1,4 +1,5 @@
 #include <iostream>
+#include <cstdio>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>
@@ -6,6 +7,28 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+
+// prints "label: ip:port" for an IPv4 or IPv6 socket address
+void printAddr(const char *label, struct sockaddr *sa)
+{
+	char ipstr[INET6_ADDRSTRLEN];
+	void *addr;
+	int port;
+	if (sa->sa_family == AF_INET)
+	{
+		struct sockaddr_in *ipv4 = (struct sockaddr_in *)sa;
+		addr = &(ipv4->sin_addr);
+		port = ntohs(ipv4->sin_port);
+	}
+	else
+	{
+		struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)sa;
+		addr = &(ipv6->sin6_addr);
+		port = ntohs(ipv6->sin6_port);
+	}
+	inet_ntop(sa->sa_family, addr, ipstr, sizeof(ipstr));
+	std::cout << label << ": " << ipstr << ":" << port << std::endl;
+}
 
 int main(int ac, char *av[])
 {
@@ -25,55 +48,33 @@ int main(int ac, char *av[])
 	{ std::cerr << gai_strerror(status) << std::endl; return (1); }
 
 	struct addrinfo *tmp;
-	char ipstr[INET6_ADDRSTRLEN];
 	tmp = res;
 	while (tmp)
 	{
-		void *addr;
-		const char *ipver;
-		if (tmp->ai_family == AF_INET)
-		{
-			struct sockaddr_in *ipv4 = (struct sockaddr_in *)tmp->ai_addr;
-			addr = &(ipv4->sin_addr);
-			ipver = "IPv4";
-		}
-		else
-		{
-			struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)tmp->ai_addr;
-			addr = &(ipv6->sin6_addr);
-			ipver = "IPv6";
-		}
-		inet_ntop(tmp->ai_family, addr, ipstr, sizeof(ipstr));
-		std::cout << ipver << ": " << ipstr << std::endl;
+		printAddr(tmp->ai_family == AF_INET ? "IPv4" : "IPv6", tmp->ai_addr);
 		tmp = tmp->ai_next;
 	}
 
 	socketfd = socket(res->ai_family, res-> ai_socktype, res-> ai_protocol);
 	//need to guard against failure!!
 
-	bind(socketfd, res->ai_addr, res-> ai_addrlen);	
+	if (bind(socketfd, res->ai_addr, res-> ai_addrlen) == -1)
+	{ perror("bind"); freeaddrinfo(res); return (1); }
 
 	listen(socketfd, 20);
 
 	clientfd = accept(socketfd, (struct sockaddr *) &their_addr, &addr_size);
 
-	char cip[INET6_ADDRSTRLEN];
-	void *caddr;
-	int cport;
-	if (their_addr.ss_family == AF_INET)
-	{
-		struct sockaddr_in *c4 = (struct sockaddr_in *)&their_addr;
-		caddr = &(c4->sin_addr);
-		cport = ntohs(c4->sin_port);
-	}
-	else
-	{
-		struct sockaddr_in6 *c6 = (struct sockaddr_in6 *)&their_addr;
-		caddr = &(c6->sin6_addr);
-		cport = ntohs(c6->sin6_port);
-	}
-	inet_ntop(their_addr.ss_family, caddr, cip, sizeof(cip));
-	std::cout << "Client: " << cip << ":" << cport << std::endl;
+	printAddr("Client", (struct sockaddr *)&their_addr);
+
+	char buf[1000];
+	//memset((void *)buf, 0, 1000);
+
+	int bytes_rec, bytes_sent;
+
+	bytes_rec = recv(clientfd, buf, 1000, 0);
+	std::cout<<"This is the received buf: "<<buf<<std::endl;
+	bytes_sent = send(clientfd, buf,strlen(buf), 0);
 
 	freeaddrinfo(res);
 }

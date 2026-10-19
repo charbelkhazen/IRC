@@ -1,7 +1,5 @@
 ## Build a minimal TCP Echo Server (C++98)
-
 Goal: A server that receives text from a client and sends the exact same text back.
-
 ### 3. Compile and test
 Compile:
 g++ -Wall -Wextra -Werror -std=c++98 server.cpp -o echo
