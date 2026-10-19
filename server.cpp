@@ -13,6 +13,9 @@ int main(int ac, char *av[])
 	struct addrinfo hints, *res;
 	int status;
 	int socketfd;
+	struct sockaddr_storage their_addr;
+	socklen_t addr_size = sizeof(their_addr);
+	int clientfd;
 
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_UNSPEC;
@@ -45,7 +48,32 @@ int main(int ac, char *av[])
 		tmp = tmp->ai_next;
 	}
 
-	socket(res->ai_family, res-> ai_socktype, res-> ai_protocol);
+	socketfd = socket(res->ai_family, res-> ai_socktype, res-> ai_protocol);
+	//need to guard against failure!!
+
+	bind(socketfd, res->ai_addr, res-> ai_addrlen);	
+
+	listen(socketfd, 20);
+
+	clientfd = accept(socketfd, (struct sockaddr *) &their_addr, &addr_size);
+
+	char cip[INET6_ADDRSTRLEN];
+	void *caddr;
+	int cport;
+	if (their_addr.ss_family == AF_INET)
+	{
+		struct sockaddr_in *c4 = (struct sockaddr_in *)&their_addr;
+		caddr = &(c4->sin_addr);
+		cport = ntohs(c4->sin_port);
+	}
+	else
+	{
+		struct sockaddr_in6 *c6 = (struct sockaddr_in6 *)&their_addr;
+		caddr = &(c6->sin6_addr);
+		cport = ntohs(c6->sin6_port);
+	}
+	inet_ntop(their_addr.ss_family, caddr, cip, sizeof(cip));
+	std::cout << "Client: " << cip << ":" << cport << std::endl;
 
 	freeaddrinfo(res);
 }
