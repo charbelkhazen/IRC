@@ -7,6 +7,7 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <unistd.h>
 
 #define BUFF_SIZE 1024
 
@@ -71,13 +72,14 @@ int main(int ac, char *av[])
 
 	char buf[BUFF_SIZE];
 	int bytes_rec, bytes_sent;
-	memset((void *)buf, 0, BUFF_SIZE);
 	while ((bytes_rec = recv(clientfd, buf, BUFF_SIZE, 0)) > 0)
 	{
-		std::cout<<"This is the received buf: "<<buf<<std::endl;
-		bytes_sent = send(clientfd, buf,strlen(buf), 0);
-		memset((void *)buf, 0, BUFF_SIZE);
+		std::cout<<"This is the received msg";
+		std::cout.write(buf, bytes_rec);
+		bytes_sent = send(clientfd, buf, bytes_rec, 0);
 	}
 
+	close(clientfd);
+	close(socketfd);
 	freeaddrinfo(res);
 }

@@ -9,3 +9,8 @@ e.g. in minishell - AST instead of linkedlist
 Make it loop
 Make it size agnostic
 TRY ON SOME OTHER IP (!! E.G. SOME INTERNET ip WITH SOME OTHER DEVICE)
+
+todo
+- No error check after the loop. If bytes_rec == -1, call perror("recv").
+- bytes_sent is set but never checked. send can send fewer bytes than you asked for. That's fine to ignore for now, but you'll need to handle it for IRC.
+??Can you explain ??
