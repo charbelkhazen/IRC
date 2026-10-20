@@ -9,3 +9,15 @@ Important:
 recv returns 0 if connection is closed
 (-1 err, bytes receives for bytes received)
 return value of recv can be used for loop control
+
+
+
+what happens when I connect from 4Gb in mobile to the server:
+
+on other machine (mobile) there should be some routing table, through which kernel routing lookup happens
+And there should be some sort of interface (the 4g network interface) for destinations matching default (0.0.0.0/0 network)
+The destination matches (default) via 4g network interface (wifi card interface)
+it gets lost afer this - i.e. send() works but package gets lost in the process of finding destination
+After the phone: every router on the path does the same lookup your kernel just did, looking for the longest matching prefix in its own routing table. Here's where it goes wrong:
+- Internet routers have no route for 192.168.0.0/16. Private ranges are never advertised between networks, and many routers drop packets to these "bogon" destinations outright. So the SYN gets dropped or sent back with an ICMP "unreachable".
+- Or the carrier routes it inside its own network. Carriers often use private ranges internally, so 192.168.10.173 could match something on their side. That would be some other machine, not yours.

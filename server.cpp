@@ -74,10 +74,18 @@ int main(int ac, char *av[])
 	int bytes_rec, bytes_sent;
 	while ((bytes_rec = recv(clientfd, buf, BUFF_SIZE, 0)) > 0)
 	{
-		std::cout<<"This is the received msg";
+		std::cout<<"This is the received msg: ";
 		std::cout.write(buf, bytes_rec);
-		bytes_sent = send(clientfd, buf, bytes_rec, 0);
+		int total = 0;
+		while (total < bytes_rec)
+		{
+			bytes_sent = send(clientfd, buf + total, bytes_rec - total, 0);
+			if (bytes_sent == -1) { perror("send"); break; }
+			total += bytes_sent;
+		}
+		if (bytes_sent == -1) break;
 	}
+	if (bytes_rec == -1) perror("recv");
 
 	close(clientfd);
 	close(socketfd);

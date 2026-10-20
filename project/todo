@@ -5,13 +5,9 @@ Compile:
 g++ -Wall -Wextra -Werror -std=c++98 server.cpp -o echo
 
 Terminal 1:
-
 ./echo
-
 Terminal 2:
-
 nc 127.0.0.1 6667
-
 Type `hello`. Your server should return `hello`.
 
 ### 4. Improve incrementally

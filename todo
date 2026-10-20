@@ -6,11 +6,18 @@ e.g. in minishell - AST instead of linkedlist
 >>Finish ./beej_paragraphs
 
 >>For now:
-Make it loop
+!!!!!!PROMPT!!!!!!!!!!!!
+❯ Great it is a silly error I will use 10.5.50.73 on 1024
+  But here is the issue
+  I opened my phone which is on 4g (not same wifi as pc) and ran on termux (android app) nc 10.5.50.73 1024 , No connection
+  message is appearing on the server side. Why?
+
+!!!!UNDERSTAND THE TOTAL THING!!!!!!!
+
 Make it size agnostic
+
+Is this the SOTA way to make a tcp echo server
 TRY ON SOME OTHER IP (!! E.G. SOME INTERNET ip WITH SOME OTHER DEVICE)
 
-todo
-- No error check after the loop. If bytes_rec == -1, call perror("recv").
-- bytes_sent is set but never checked. send can send fewer bytes than you asked for. That's fine to ignore for now, but you'll need to handle it for IRC.
-??Can you explain ??
+
+!!! run ngrok and see if it appears in ss
