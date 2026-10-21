@@ -8,6 +8,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <cerrno>
 
 #define BUFF_SIZE 1024
 
@@ -31,6 +32,24 @@ void printAddr(const char *label, struct sockaddr *sa)
 	}
 	inet_ntop(sa->sa_family, addr, ipstr, sizeof(ipstr));
 	std::cout << label << ": " << ipstr << ":" << port << std::endl;
+}
+
+// sends all len bytes of buf, looping over partial sends; returns 0 or -1
+int sendAll(int fd, const char *buf, size_t len)
+{
+	size_t total = 0;
+	while (total < len)
+	{
+		ssize_t bytes_sent = send(fd, buf + total, len - total, MSG_NOSIGNAL);
+		if (bytes_sent == -1)
+		{
+			if (errno == EINTR) continue;
+			perror("send");
+			return (-1);
+		}
+		total += bytes_sent;
+	}
+	return (0);
 }
 
 int main(int ac, char *av[])
@@ -71,19 +90,12 @@ int main(int ac, char *av[])
 	printAddr("Client", (struct sockaddr *)&their_addr);
 
 	char buf[BUFF_SIZE];
-	int bytes_rec, bytes_sent;
+	int bytes_rec;
 	while ((bytes_rec = recv(clientfd, buf, BUFF_SIZE, 0)) > 0)
 	{
 		std::cout<<"This is the received msg: ";
 		std::cout.write(buf, bytes_rec);
-		int total = 0;
-		while (total < bytes_rec)
-		{
-			bytes_sent = send(clientfd, buf + total, bytes_rec - total, 0);
-			if (bytes_sent == -1) { perror("send"); break; }
-			total += bytes_sent;
-		}
-		if (bytes_sent == -1) break;
+		if (sendAll(clientfd, buf, bytes_rec) == -1) break;
 	}
 	if (bytes_rec == -1) perror("recv");
 

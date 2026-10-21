@@ -8,8 +8,6 @@ e.g. in minishell - AST instead of linkedlist
 >>Finish ./beej_paragraphs
 
 >>For now:
-Make it size agnostic
-
 Is this the SOTA way to make a tcp echo server
 
 Try on some other network how!!?
