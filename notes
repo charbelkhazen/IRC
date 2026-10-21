@@ -64,3 +64,32 @@ it gets lost afer this - i.e. send() works but package gets lost in the process 
 After the phone: every router on the path does the same lookup your kernel just did, looking for the longest matching prefix in its own routing table. Here's where it goes wrong:
 - Internet routers have no route for 192.168.0.0/16. Private ranges are never advertised between networks, and many routers drop packets to these "bogon" destinations outright. So the SYN gets dropped or sent back with an ICMP "unreachable".
 - Or the carrier routes it inside its own network. Carriers often use private ranges internally, so 192.168.10.173 could match something on their side. That would be some other machine, not yours.
+
+
+How to connect on the internet:
+key: either using router setting (leveraging router's public ip). or using tunneling (server relay)
+
+Issue you want to connect to server on your host
+You cannot because even if server listens on wlan's ip, the wlan ip is a PRIVATE NETWORK IP, cannot be reached
+(this is explained above)
+So what do you do:
+1 - optimally:
+You use a "tunnel": Your PC opens an outgoing connection to a PUBLIC RELAY SERVER, which needs no router access. 
+e.g. of public relay servers : ngrok / bore (bore is minimalistic)
+How it works
+tcp communication between server and some remote server (public relay server)
+e.g.
+server listens on localhost 1024
+you then write 
+bore local 1024 --to bore.pub
+and get some port number
+so bore server is listening on bore.pub:port (with bore.pub being the domain)
+the client connects to the listening bore:e.g. nc bore.pub <givenport>
+(!!If dns resolution fails on "bore.pub" go get its ip using nslookup bore.pub)
+Here bore is a server on which you can connect (public router)
+
+2- suboptimal solution:
+You change router settings - port forwarding
+The router has both public and private network ip
+YOu can map its public ip/port to your ip/port
+and let client call the public router ip/port
