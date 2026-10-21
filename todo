@@ -1,23 +1,15 @@
 >>Need to ask gpt to give you state of art concepts used:
 e.g. in minishell - AST instead of linkedlist
+
 >>Understand this argument
 ????NAT traversal: Clients can usually make outbound connections to a server without needing publicly reachable listening ports???? -- relate to NAT - and to networking ports
+
 >>follow ./gpt_guide before starting
 >>Finish ./beej_paragraphs
 
 >>For now:
-!!!!!!PROMPT!!!!!!!!!!!!
-❯ Great it is a silly error I will use 10.5.50.73 on 1024
-  But here is the issue
-  I opened my phone which is on 4g (not same wifi as pc) and ran on termux (android app) nc 10.5.50.73 1024 , No connection
-  message is appearing on the server side. Why?
-
-!!!!UNDERSTAND THE TOTAL THING!!!!!!!
-
 Make it size agnostic
 
 Is this the SOTA way to make a tcp echo server
-TRY ON SOME OTHER IP (!! E.G. SOME INTERNET ip WITH SOME OTHER DEVICE)
 
-
-!!! run ngrok and see if it appears in ss
+Try on some other network how!!?

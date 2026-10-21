@@ -11,6 +11,12 @@ recv returns 0 if connection is closed
 return value of recv can be used for loop control
 
 
+If you send more than the set number of bytes in recv
+You will STILL receive everything 
+but in chunks up to size <number of bytes set in recv>
+One after the other
+
+
 
 what happens when I connect from 4Gb in mobile to the server:
 
