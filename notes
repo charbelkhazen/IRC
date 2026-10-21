@@ -16,6 +16,32 @@ You will STILL receive everything
 but in chunks up to size <number of bytes set in recv>
 One after the other
 
+client vs server:
+key:Practically "server": MANY (or 1) clients connect to it
+    In terms of code: "server" differs from client in connection (one listens the other connects)
+
+!!the distinction is merely relevant in the context of establishing a CONNECTION!!!
+beyond the connection both are the same
+The simplest definition:
+- Server: Waits for incoming connections (listen() → accept()). - Client: Initiates a connection (connect()).
+Once the connection is established, both are equal in terms of TCP communication: either can send() and recv().
+TCP itself doesn't care which side performs the application's core logic.
+
+!!!OTHER RELEVANT DISTINCTION!!
+A server is usually a program on which 1 OR MORE clients connect
+this is why the server choose its IP/port, but the client doesn't
+The server needs a known, reachable address so clients know where to connect.
+The client doesn't generally need a predetermined port because nobody needs to know it beforehand.
+WE DON'T REALLY CARE ABOUT CLIENT'S IP BCZ WE DONT CONNECT TO IT (THIS IS WHY SYSCALLS FOR CLIENT DOESNT REQUIRE MANUAL BINDING)
+
+NOTE BTW:Servers can also let the OS choose their port using bind() with port 0.
+Clients can explicitly select their local IP and port using bind() before connect().
+
+
+
+
+curl ifconfig.me -> get the public ip of router
+
 
 Chain tcp vs udp:
 TCP Server

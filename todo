@@ -12,6 +12,16 @@ Try on some other network how!!?
 Read about poll and understand it 
 
 
+>>curl ifconfig.me -> get the public ip of router
+understand more about this 
+its a domain name (not on my pc)
+So its someone's doamian name
+yet it seems to give info regarding MY router
+how come?
+what is it even....
+btw also understand exact mechanics of "curl" since you're learning about net programming
+
+
 Project B: Multi-client chat server
 - Accept multiple clients using `poll()`.
 - Broadcast messages between clients.
