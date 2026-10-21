@@ -8,6 +8,41 @@ e.g. in minishell - AST instead of linkedlist
 >>Finish ./beej_paragraphs
 
 >>For now:
-Is this the SOTA way to make a tcp echo server
-
 Try on some other network how!!?
+Read about poll and understand it 
+
+
+Project B: Multi-client chat server
+- Accept multiple clients using `poll()`.
+- Broadcast messages between clients.
+- Avoid blocking the entire server.
+
+claude suggestion
+A suggested order, testing with several nc terminals at each step:
+
+1. A poll() echo server. Same behavior as now, but with several clients at once. Use std::vector<pollfd> and accept new clients whenever the listening fd is readable.
+2. Clean disconnects. When recv returns 0 or -1, close the fd and remove it from the vector and the map, without crashing or skipping other clients.
+3. Non-blocking sockets with O_NONBLOCK, and handle EAGAIN/EWOULDBLOCK.
+4. Per-client input buffers in a std::map<int, Client>. Only act on complete lines that end in \n (\r\n later, for IRC).
+5. Broadcast. When a client sends a complete line, append it to every other client's output buffer.
+6. Output buffers with POLLOUT. Only watch for POLLOUT while a client has pending output, and send from that buffer. This is what keeps one slow client from blocking everyone else.
+
+A good test for step 6: connect a client, press Ctrl+Z in its nc so it stops reading, then flood the chat from another client. The other clients should keep working normally.
+
+
+Here what I should be able to do:
+- Server should accept more than one client
+- event loop over non-blocking sockets
+1. I/O multiplexing: poll() (or epoll on Linux, kqueue on BSD/macOS). One call waits on all sockets at once and tells you which ones are ready.
+2. Non-blocking sockets (fcntl(fd, F_SETFL, O_NONBLOCK)): recv and send never get stuck on one client.
+3. The data structures you're missing:
+   - a list of watched fds: std::vector<struct pollfd>, containing the listening socket plus every client;
+   - per-connection state: std::map<int, Client>, keyed by fd, where each Client holds at least an input buffer (partial lines waiting for \r\n) and an output buffer (data not sent yet).
+4. The loop:
+loop forever:
+    poll(all fds)
+    listening fd readable  → accept, add new client
+    client fd readable     → recv into its inbuf, process complete lines
+    client fd writable     → send from its outbuf
+    client hung up / error → close, remove from map
+

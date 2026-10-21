@@ -15,10 +15,6 @@ Study the IRC protocol — Message format, registration, commands, channels.
 Before IRC, build:
 
 Project A: TCP echo server
-- Listen on a port.
-- Connect using `nc localhost 6667`.
-- Receive a message.
-- Send it back.
 - Handle disconnections.
 
 Project B: Multi-client chat server

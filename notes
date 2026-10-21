@@ -17,6 +17,17 @@ but in chunks up to size <number of bytes set in recv>
 One after the other
 
 
+Chain tcp vs udp:
+TCP Server
+getaddrinfo() → socket() → bind() → listen() → accept() → send()/recv() → close()
+TCP Client
+getaddrinfo() → socket() → connect() → send()/recv() → close()
+
+UDP Server
+getaddrinfo() → socket() → bind() → recvfrom()/sendto() → close()
+UDP Client
+getaddrinfo() → socket() → sendto()/recvfrom() → close()
+
 
 what happens when I connect from 4Gb in mobile to the server:
 
