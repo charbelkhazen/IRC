@@ -1,0 +1,40 @@
+Imagine you have a GitHub repository containing a small C++ HTTP server.
+
+You build a program that automatically handles GitHub issues using AI agents.
+
+### Concrete example
+
+You create a GitHub issue:
+
+> Add request logging to the HTTP server.
+
+Your coding factory automatically:
+
+1. Triage agent: Reads the issue and repository, identifies relevant files, proposes a plan.
+2. Implementation agent: Creates a Git branch and modifies the C++ code.
+3. Testing agent: Compiles the project, runs tests, checks whether logging works.
+4. Review agent: Inspects the changes for bugs, security issues, and unnecessary complexity.
+5. Implementation agent: Fixes problems identified by the reviewer.
+6. GitHub integration: Opens a pull request with the changes and test results.
+7. Human (you): Reviews and merges the PR.
+
+### What you're actually building
+A Python orchestration program coordinating LLM API calls, shell commands, Git, and GitHub's API.
+
+GitHub Issue
+     ↓
+Python Orchestrator
+     ↓
+LLM → Plan
+     ↓
+LLM → Write Code
+     ↓
+Compile + Test
+     ↓
+LLM → Review
+     ↓
+Fix if necessary
+     ↓
+Open GitHub PR
+
+You're exploring agent orchestration, autonomous execution, verification loops, tool calling, and state management.

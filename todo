@@ -8,18 +8,62 @@ e.g. in minishell - AST instead of linkedlist
 >>Finish ./beej_paragraphs
 
 >>For now:
-Try on some other network how!!?
 Read about poll and understand it 
 
+fcntl with F set flag -> can also be used with pipes 
+e.g.
+int flags = fcntl(fd, F_GETFL);
+fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+this makes read non blocking
 
->>curl ifconfig.me -> get the public ip of router
-understand more about this 
-its a domain name (not on my pc)
-So its someone's doamian name
-yet it seems to give info regarding MY router
-how come?
-what is it even....
-btw also understand exact mechanics of "curl" since you're learning about net programming
+O_NONBLOCK works with pipes and sockets...
+on regular files disk IO does not look at file flag
+
+
+>>here in reading:
+The author is explaining why repeatedly checking a non-blocking socket for data is inefficient.
+
+### 1. Blocking socket (default)
+
+```
+recv(fd, buffer, 1024, 0);
+```
+
+If no data is available, `recv()` waits until data arrives (or another condition ends the wait).
+
+The OS puts your thread to sleep, so it doesn't waste CPU time.
+
+### 2. Non-blocking socket
+
+```
+recv(fd, buffer, 1024, 0);
+```
+
+If no data is available, `recv()` returns `-1` immediately, with `errno = EAGAIN` or `EWOULDBLOCK`.
+
+Now imagine doing:
+
+```
+while (1) {
+    recv(fd, buffer, 1024, 0);
+}
+```
+
+You're asking the OS millions of times per second: "Any data yet? Any data yet?"
+
+This is called busy-waiting. It wastes CPU time.
+
+### 3. What's the better alternative?
+
+Use `poll()`, `select()`, or `epoll()`.
+
+They let you tell the OS:
+
+> Wake me up when this socket has data available.
+
+This avoids busy-waiting while allowing you to monitor multiple sockets efficiently.
+
+Key distinction: Non-blocking sockets aren't bad. Continuously calling `recv()` without waiting is what's inefficient.
 
 
 Project B: Multi-client chat server
