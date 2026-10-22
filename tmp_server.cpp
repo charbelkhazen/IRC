@@ -9,7 +9,6 @@
 #include <netinet/in.h>
 #include <unistd.h>
 #include <cerrno>
-#include <fcntl.h>
 
 #define BUFF_SIZE 1024
 
@@ -79,7 +78,6 @@ int main(int ac, char *av[])
 	}
 
 	socketfd = socket(res->ai_family, res-> ai_socktype, res-> ai_protocol);
-	fcntl(socketfd, F_SETFL, O_NONBLOCK);
 	//need to guard against failure!!
 
 	if (bind(socketfd, res->ai_addr, res-> ai_addrlen) == -1)
@@ -88,18 +86,6 @@ int main(int ac, char *av[])
 	listen(socketfd, 20);
 
 	clientfd = accept(socketfd, (struct sockaddr *) &their_addr, &addr_size);
-
-	printAddr("Client", (struct sockaddr *)&their_addr);
-
-	char buf[BUFF_SIZE];
-	int bytes_rec;
-	while ((bytes_rec = recv(clientfd, buf, BUFF_SIZE, 0)) > 0)
-	{
-		std::cout<<"This is the received msg: ";
-		std::cout.write(buf, bytes_rec);
-		if (sendAll(clientfd, buf, bytes_rec) == -1) break;
-	}
-	if (bytes_rec == -1) perror("recv");
 
 	close(clientfd);
 	close(socketfd);

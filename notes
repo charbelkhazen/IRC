@@ -16,6 +16,9 @@ You will STILL receive everything
 but in chunks up to size <number of bytes set in recv>
 One after the other
 
+
+listen(socketfd, 20) does not mean "20 clients". The 20 is the size of the backlog queue: how many connections the kernel will finish handshaking and hold for you before you call accept(). You can serve far more than 20 clients in total.
+
 client vs server:
 key:Practically "server": MANY (or 1) clients connect to it
     In terms of code: "server" differs from client in connection (one listens the other connects)
