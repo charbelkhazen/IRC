@@ -16,7 +16,7 @@ beej assumes we already have cleint1 client2 and client3 fds
 he assumes we have already called accept 3 times for simplicity
 
 Here is how beej explains poll
-
+(given that you use fcntl to make it recv non blocking)
 while true
 {
 	recv(client1, 
@@ -24,7 +24,7 @@ while true
 	recv(client3,
 }
 is bad
-You dont want to conitnuous poll the sockets
+You dont want to conitnuous poll the sockets - intense on cpu
 
 use poll, poll() asks the kernel to monitor multiple file descriptors and wake your program when one becomes ready.
 
@@ -43,6 +43,16 @@ while (1) {
     }
 }
 (continuous poll is delegated to OS)
+
+
+note:
+struct pollfd {
+    int   fd;       // which file descriptor to watch
+    short events;   // what you want to know about
+    short revents;  // what actually happened (filled in by poll)
+};
+
+
 
 Important note about the sequential aspect of poll
 key: ps might be busy -> there are more than one client waiting
@@ -101,3 +111,38 @@ INPUT is not the same for all file descriptors this is why its contextual
 2. Connected socket (returned by accept() or connected using connect()):
 - POLLIN → Data is available to read.
 - You can call recv() without blocking (or detect a closed connection).
+
+
+
+ - events — input field. You set it before calling poll() to say which
+   events you care about (e.g., POLLIN | POLLOUT).
+ - revents — output field. The kernel sets it when poll() returns, telling you which events actually happened. You read it afterward.
+
+
+
+important
+in and out for server socket vs client socket
+
+ Listening socket (server's accept socket)
+
+ - POLLIN = a new client is waiting → call accept().
+ - POLLOUT = basically meaningless (you don't send/recv on a listening socket). Don't use it.
+   if (listen_pfd.revents & POLLIN)
+       int client_fd = accept(listen_fd, ...);
+
+ Client socket (connected socket, on either side)
+
+ This is a normal two-way data pipe:
+
+ - POLLIN = client sent you data → call recv().
+ - POLLOUT = kernel's send buffer has space → safe to send() without blocking.
+
+   if (client_pfd.revents & POLLIN)   recv(client_fd, ...);
+   if (client_pfd.revents & POLLOUT)  send(client_fd, ...);
+
+
+V.important:
+The server can send() and recv(), but through the connected socket (`client_fd`) returned by `accept()`, not through the listening socket (`listen_fd`)
+
+
+

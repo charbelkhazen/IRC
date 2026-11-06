@@ -1,0 +1,22 @@
+each client server chat is isolated, clients don't talk to each other
+
+two options:
+1- poll
+2- non blocking sockets using fcntl
+
+
+
+you must be able to explain this when you start
+ - Input buffer: TCP is a stream, not messages. One recv may give you half a line or three lines. Buffer until you see \n.
+ - Output buffer + POLLOUT: This is the key difference from echo. If a slow client can't accept data, you queue it in that
+   client's outbuf and only write when poll reports POLLOUT. This stops one slow/frozen client from freezing the whole
+   server.
+
+SOTA Specs to follow:
+two datastructures you need to use
+std::vector<struct pollfd> fds;
+std::map<int, Client>      clients;
+Each Client holds:
+ - an input buffer — accumulates bytes until you have a
+   complete line (\n, later \r\n)
+ - an output buffer — data queued to send but not yet written
