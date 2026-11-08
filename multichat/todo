@@ -1,7 +1,4 @@
->> look at test
-leh mech 3am yeb3at bel to2sit??wa2ta tkoun l kelme akbar men 3 char
 >> recall how exactly poll can be used:
-	recall simple tcp
 	recall fcntl - pseudocode
 	then poll in comparison
 	recall how poll is used in practice (set server only in fds)

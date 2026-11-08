@@ -1,0 +1,79 @@
+backlog queue:
+You can serve more than 20 clients in total
+tells you: How many connections you can hold before you accept()
+
+Suppose I listen(socketfd, 20)
+sleep() for 1 minute and establish 15 connectionts
+then wake up accept() call
+prior to accept() execution I have 15 clients waiting
+I accept I am accepting the first waiting
+(fifo logic)
+
+-------------------------------------
+listen() is just called once
+dont bother iterating listen
+its called once, and then socket will listen using some nacklog queue
+So
+while (true)
+{
+	listen()
+	...
+is wrong
+
+you just listen()
+-------------------------------------
+
+you want to accept all connections
+
+listen()
+while(clientfd=accept())
+{
+	...
+
+or 
+
+listen()
+so while (true)
+{
+	clientfd = accept()
+...
+
+both of them block when queue is empty
+YOU DONT WANT TO BLOCK
+BECUASE YOU'RE BLOCKING ALREADY ACCEPTED CLIENTFDS TO RECV!!
+so you use fcntl to stop making it block
+you can then use any
+but you will need some sort of array of clientfd and then at each accept add to it the accepted clientfd
+
+listen()
+clients = []
+fcntl(servresocketfd)
+while (true)
+{
+   // 1. grab any new connections (non-blocking)
+   while ((c = accept(server_fd)) >= 0)
+       clients.add(c);
+
+   // 2. busy-check every known client (non-blocking recv)
+   for (each fd in clients)
+       recv(fd, ...);             // returns EWOULDBLOCK if nothing
+}
+
+BUT THIS IS BAD BECAUSE IT IS CPU INTENSIVE!!
+(non blocking while (true) loop)
+
+So here is where poll enters
+
+
+
+
+-------------------------------------
+
+now lets send and receive
+
+listen()
+so while (true)
+{
+	clientfd = accept()
+
+

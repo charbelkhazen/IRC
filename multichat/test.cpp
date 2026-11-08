@@ -91,13 +91,15 @@ int main(int ac, char *av[])
 
 	char buf[3];
 	int	len_recv;
+	int	len_send;
 
 	while ((len_recv = recv(clientfd, (void *)buf, 3, 0)) > 0)
 	{	
-		send(clientfd, (void *)buf, len_recv, 0);
+		len_send = send(clientfd, (void *)buf, len_recv, 0);
 	}
-	if (len_recv == -1)
-		printf("ERR in recv\n");
+	if (len_recv == -1 || len_send == -1)
+		printf("ERR in recv or sent\n");
+
 	close(clientfd);
 	close(socketfd);
 	freeaddrinfo(res);
