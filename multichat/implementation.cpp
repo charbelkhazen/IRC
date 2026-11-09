@@ -107,16 +107,23 @@ int main(int ac, char *av[])
 			    pfds[count].events = POLLIN;
 			    count++;
 			} else {
+			    bool drop = false;
 			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
-				std::cout<<"This is the received msg: ";
-				std::cout.write(buf, bytes_rec);
-				if (send(pfds[i].fd, buf, bytes_rec, 0) == -1) break;
+				std::cout<<"This is the received msg: "; std::cout.write(buf, bytes_rec);
+				for (int j = 0; j < count; j++) {
+				if (pfds[j].fd != socketfd && j != i)	
+				    send(pfds[j].fd, buf, bytes_rec, 0);
+				}
 			    } else if (!bytes_rec){
-			    	close(pfds[i].fd);
-				pfds[i].fd = pfds[count].fd;
+				drop = true;
+			    } else {perror("recv"); drop = true;}
+			    if (drop) {
+				close(pfds[i].fd);
+				pfds[i] = pfds[count - 1];
 				count--;
+				i--;
 				continue;
-			    } else {perror("recv"); continue;}
+			    }
 			}
 		}}
 	}
