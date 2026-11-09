@@ -65,6 +65,37 @@ BUT THIS IS BAD BECAUSE IT IS CPU INTENSIVE!!
 So here is where poll enters
 
 
+you want poll to block (stop cpu) but without blocking rec of clientfds
+and indeed:
+poll() takes your whole array of fds (server + all clients) and blocks on all of them at once. 
+The CPU sleeps until at least one fd has activity (a new connection on the server fd, or data to recv on a client fd).
+
+key: any activity (recv or connection (accept) wakes up the poll) whereas accept() only woke up on connection and upcoming blocked recv
+so here we have a blocking that is intelligent handled by os
+
+struct pollfd fds[100];
+int count = 1;
+
+fds[0].fd = listener;
+fds[0].events = POLLIN;
+
+while (1) {
+    poll(pfds, count, -1);
+
+    for (int i = 0; i < count; i++) {
+        if (pfds[i].revents & POLLIN) {
+            if (pfds[i].fd == listener) {
+                // accept() new client
+                // Add client socket to pfds
+            } else {
+                // recv() client message
+                // send() message to other clients
+            }
+        }
+    }
+}
+
+
 
 
 -------------------------------------

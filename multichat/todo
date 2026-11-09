@@ -1,8 +1,6 @@
 >> recall how exactly poll can be used:
-	recall fcntl - pseudocode
-	then poll in comparison
-	recall how poll is used in practice (set server only in fds)
+	write down poll
 
+>> make sure you understand everything in plan
 
->> When you start, make sure you udnerstand everything mentioned in plan
-
+>>
