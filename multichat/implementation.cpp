@@ -111,7 +111,12 @@ int main(int ac, char *av[])
 				std::cout<<"This is the received msg: ";
 				std::cout.write(buf, bytes_rec);
 				if (send(pfds[i].fd, buf, bytes_rec, 0) == -1) break;
-			    } if (bytes_rec == -1) perror("recv");
+			    } else if (!bytes_rec){
+			    	close(pfds[i].fd);
+				pfds[i].fd = pfds[count].fd;
+				count--;
+				continue;
+			    } else {perror("recv"); continue;}
 			}
 		}}
 	}
