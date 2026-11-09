@@ -94,38 +94,27 @@ int main(int ac, char *av[])
 
 	while (1){
 		poll(pfds, count, 2500);
+		char buf[BUFF_SIZE];
+		int bytes_rec;
+
 		for (int i = 0; i < count; i++) {
 		if (pfds[i].revents & POLLIN) { // either accept or recv
 			if (pfds[i].fd == socketfd) {
 			    struct sockaddr_in clientaddr;
 			    socklen_t len = sizeof(clientaddr);
 			    int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
-			    count++;
 			    pfds[count].fd = clientfd;
 			    pfds[count].events = POLLIN;
-			} else { }
-		}
-		}
-		}
-}
-
-
-/*
-	printAddr("Client", (struct sockaddr *)&their_addr);
-
-	char buf[3];
-	int	len_recv;
-	int	len_send;
-
-	while ((len_recv = recv(clientfd, (void *)buf, 3, 0)) > 0)
-	{	
-		len_send = send(clientfd, (void *)buf, len_recv, 0);
+			    count++;
+			} else {
+			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
+				std::cout<<"This is the received msg: ";
+				std::cout.write(buf, bytes_rec);
+				if (send(pfds[i].fd, buf, bytes_rec, 0) == -1) break;
+			    } if (bytes_rec == -1) perror("recv");
+			}
+		}}
 	}
-	if (len_recv == -1 || len_send == -1)
-		printf("ERR in recv or sent\n");
-
-	close(clientfd);
-	close(socketfd);
-	freeaddrinfo(res);
+	for (int i = 0; i < count; i++) { close(pfds[i].fd);}
+	freeaddrinfo(res); 
 }
-*/
