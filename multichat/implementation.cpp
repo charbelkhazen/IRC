@@ -53,6 +53,36 @@ int sendAll(int fd, const char *buf, size_t len)
 	return (0);
 }
 
+// accepts a pending connection on socketfd and appends it to pfds
+void acceptClient(int socketfd, struct pollfd *pfds, int &count)
+{
+	struct sockaddr_in clientaddr;
+	socklen_t len = sizeof(clientaddr);
+	int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
+	pfds[count].fd = clientfd;
+	pfds[count].events = POLLIN;
+	count++;
+}
+
+// forwards len bytes of buf to every client except the listener and the sender
+void broadcast(struct pollfd *pfds, int count, int socketfd, int senderIdx,
+	const char *buf, int len)
+{
+	for (int j = 0; j < count; j++)
+	{
+		if (pfds[j].fd != socketfd && j != senderIdx)
+			send(pfds[j].fd, buf, len, 0);
+	}
+}
+
+// closes client at index i and removes it from pfds by swapping in the last one
+void removeClient(struct pollfd *pfds, int &count, int i)
+{
+	close(pfds[i].fd);
+	pfds[i] = pfds[count - 1];
+	count--;
+}
+
 int main(int ac, char *av[])
 {
 	if (ac != 3) {std::cerr << "Invalid Input"<< std::endl; return (1);}
@@ -100,27 +130,17 @@ int main(int ac, char *av[])
 		for (int i = 0; i < count; i++) {
 		if (pfds[i].revents & POLLIN) { // either accept or recv
 			if (pfds[i].fd == socketfd) {
-			    struct sockaddr_in clientaddr;
-			    socklen_t len = sizeof(clientaddr);
-			    int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
-			    pfds[count].fd = clientfd;
-			    pfds[count].events = POLLIN;
-			    count++;
+			    acceptClient(socketfd, pfds, count);
 			} else {
 			    bool drop = false;
 			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
 				std::cout<<"This is the received msg: "; std::cout.write(buf, bytes_rec);
-				for (int j = 0; j < count; j++) {
-				if (pfds[j].fd != socketfd && j != i)	
-				    send(pfds[j].fd, buf, bytes_rec, 0);
-				}
+				broadcast(pfds, count, socketfd, i, buf, bytes_rec);
 			    } else if (!bytes_rec){
 				drop = true;
 			    } else {perror("recv"); drop = true;}
 			    if (drop) {
-				close(pfds[i].fd);
-				pfds[i] = pfds[count - 1];
-				count--;
+				removeClient(pfds, count, i);
 				i--;
 				continue;
 			    }
