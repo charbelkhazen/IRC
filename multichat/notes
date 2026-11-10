@@ -1,0 +1,36 @@
+ Even with a buffer of 1024, recv can return fewer than 24 bytes — because the network may have only delivered part of the data so far. recv gives you whatever has arrived at that moment, not "wait until all 24 come."
+The small buffer (len 20) is a separate, additional reason splitting can happen. But the sentence you quoted means:
+ regardless of buffer size, TCP/the kernel can hand you a partial message.
+
+
+
+
+
+In TCP:
+- send() puts bytes into a stream.
+- recv(fd, buf, 100, 0) waits until some bytes are available, not necessarily 100.
+- It returns however many bytes it reads (up to 100).
+For example, you send 10 bytes, but only 4 have arrived when recv() returns. It can return 4. You'll need another recv() to retrieve the remaining 6.
+
+
+
+network max segment size
+
+
+bundle many lines in one -> 1 recv has several msg
+
+recv buffer -> you ask for N bytes and more arrived 
+
+Socket receive buffer state — recv() returns whatever bytes are available right now,
+
+
+
+so the line based framing is a solution for ill formatted
+ messages , which is the result of DIFFERENT root causes
+
+!!!!!!!!!!!!!!!!!wrong!!!!!!!!!!!!!!!!!!!!!!!
+
+Line-based framing
+TCP delivers a byte stream, not messages.
+One recv may give you "HELLO\nWOR" and the next "LD\nHI\n".
+You must keep a per-client input buffer, append each recv, then extract complete lines (split on \n or \r\n). Without this, every protocol built on top (IRC commands) breaks under real network conditions.
