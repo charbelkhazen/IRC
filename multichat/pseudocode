@@ -1,0 +1,78 @@
+let's split only on \n only for simplicity right now
+let's call client_buf buf for simplicity 
+
+dynamic:
+
+For now let's assume C and I'll use C inspired pseudocode:
+
+cp everything from recv's buffer to buf using realloc
+
+like this more or less:
+
+
+while (1){
+    poll(pfds, count, 2500);
+    char buf[BUFF_SIZE];
+    int bytes_rec;
+
+    for (int i = 0; i < count; i++) {
+    if (pfds[i].revents & POLLIN) { // either accept or recv
+	    if (pfds[i].fd == socketfd) {
+		acceptClient(socketfd, pfds, count);
+	    } else {
+		bool drop = false;
+		if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
+		    
+		    //IMPLEMENT HERE
+
+		    broadcast(pfds, count, socketfd, i, buf, bytes_rec);
+		    ...
+
+
+
+pseudo minimal:
+I would like to fill buf and send nothing as long as \n
+
+
+and if \n send all substrings delimited by \n
+
+
+
+
+
+
+len = 0;
+buf = 0;
+recv();
+len += len_client_buffer:
+realloc(buf, len)
+int i = 0;
+while (i < len recv buff)
+{
+    buf[i] = recvbuf[i];
+    i++;
+}
+
+
+
+int found = 0;
+int i = 0;
+
+while (i < len_client_buffer && buf[i])
+{
+	if (buf[i] == '\n')
+	{
+		send_wrapper(buf, buf + found);
+		found = i;
+	}
+	i++;
+}
+
+
+
+- - - - - - - - - 
+a b c \ d e f 0 0
+
+
+
+send_wrapper() uses send syscall and manages sending the substring defined by the two pointers inputted

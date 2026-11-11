@@ -1,6 +1,9 @@
->>understand note associated with first remark (continue pi in multichat)
+>> line framing
 
->> 1. Line-based framing 🔴 must-have
+>> Implement each of these
+then plan for the project
+
+1. Line-based framing 🔴 must-have
  TCP delivers a byte stream, not messages. One recv may give you "HELLO\nWOR" and the next "LD\nHI\n". You must keep a per-client input buffer, append each recv, then extract complete lines (split on \n or \r\n). Without this, every protocol built on top (IRC commands) breaks under real network conditions.
 
  2. Per-client state struct 🔴 must-have

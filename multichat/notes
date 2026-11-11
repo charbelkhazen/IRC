@@ -1,36 +1,20 @@
- Even with a buffer of 1024, recv can return fewer than 24 bytes — because the network may have only delivered part of the data so far. recv gives you whatever has arrived at that moment, not "wait until all 24 come."
-The small buffer (len 20) is a separate, additional reason splitting can happen. But the sentence you quoted means:
- regardless of buffer size, TCP/the kernel can hand you a partial message.
+ There are different reasons for which the message may be received in an ill behaved way (integrity and order are preserved but cuts could be a random moments - in reality its not random but its related to kernel related settings):
+
+ here are some causes:
+
+ 1 - You recv less then what you expect even if your recv user buffer is big enough beca the network failed to deliver all at once. regardless of buffer size, TCP/the kernel can hand you a partial message.
+2 - message is bigger than network max segment size
+3 - bundle many lines in one -> 1 recv has several msg
+4 - recv buffer smaller than what you're sent
+....
+
+so the line based framing is a solution for ill formatted messages , which is the result of DIFFERENT root causes
+
+Now here is how I will solve this issue 
+
+For each client, the received buffer will cp everythng to some other client_buffer as a first step
+
+the client buffer should be dynamic otherwise It will get polluted or will result in an overflow
 
 
 
-
-
-In TCP:
-- send() puts bytes into a stream.
-- recv(fd, buf, 100, 0) waits until some bytes are available, not necessarily 100.
-- It returns however many bytes it reads (up to 100).
-For example, you send 10 bytes, but only 4 have arrived when recv() returns. It can return 4. You'll need another recv() to retrieve the remaining 6.
-
-
-
-network max segment size
-
-
-bundle many lines in one -> 1 recv has several msg
-
-recv buffer -> you ask for N bytes and more arrived 
-
-Socket receive buffer state — recv() returns whatever bytes are available right now,
-
-
-
-so the line based framing is a solution for ill formatted
- messages , which is the result of DIFFERENT root causes
-
-!!!!!!!!!!!!!!!!!wrong!!!!!!!!!!!!!!!!!!!!!!!
-
-Line-based framing
-TCP delivers a byte stream, not messages.
-One recv may give you "HELLO\nWOR" and the next "LD\nHI\n".
-You must keep a per-client input buffer, append each recv, then extract complete lines (split on \n or \r\n). Without this, every protocol built on top (IRC commands) breaks under real network conditions.
