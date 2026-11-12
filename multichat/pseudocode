@@ -18,12 +18,9 @@ while (1){
 
 Here is more or less where the implementation will take place
 
+Here I try to write the pseudocode using C underlying syntax:
 let's call client's buffer "buf" for simplicity 
 first we need to copy everything from recv's buffer to buf
-
-it should have an append and realloc logic to it:
-
-Here I try to write the pseudocode using C underlying syntax, is my approach correct:
 
 somewhere outside the scope of recv I define old_len = 0
 
@@ -31,17 +28,18 @@ n = recv()
 realloc(buf, n + old_len)
 memcpy(buf + old_len, recv_buf, n)
 old_len += n
-while (buf.contain(\n))
-	send_wrapper(substring)
+while (buf.contain(\n) >= 0)
+	send_wrapper(buf, i) //sends the substring delimited by i (returned by contains) and wraps the send() syscall
 	flush_substring_and_push_down_what_remains() //changes old len to what remains
 
 
-contains pseudocode implementation:
+contains()'s pseudocode implementation:
 
 for (int i = 0; i < old_len; i++){
 	if buf[i] == \n
-	send_wrapper(buf, i) //sends the substring delimited by i and wraps the send() syscall
-	
+	return (i + 1)
+return (-1)
+
 pseudo code for flush and pushdown():
 
 given i : index after the new line
@@ -50,61 +48,3 @@ for (int j = i; j < old_len; j++){
 	buf[x++] = buf[j];
 old_len = x;
 realloc(buf, old_len)
-
-
---------------------------
-Let's plan the implementation:
-
-let's split only on \n only for simplicity right now
-For now let's assume C and I'll use C inspired pseudocode:
-
-
-cp everything from recv's buffer to buf using realloc
-
-very minial pseudocode
-buf = [];
-recv(recvbuf)
-buf += recvbuf
-while (buf contains \n)
-send substring
-delete substring and shift back the elements then realloc
-
-So programatically, it would look like this:
-
-I define in some scope
-char *buf = 0;
-int len = 0;
-int start = 0;
-
-in another scope (nested scope)
-nbytes = recv(sockfd, recvbuf, len_recvbuf, 0);
-if (nbytes) {
-len += nbytes;
-buf = realloc(buf, len);
-cp(buf, buf + start, buf + len);
-start += len;
-}
-
-
-
-
-
-
-
-
-
-
-if \n -> send substring, still \n, send substring ...
-if no \n -> don't broadcast yet, don't do anything other than this 
-
-when do I flush??
-
-len = 0;
-nbytes = recv()
-len += nbytes
-realloc(buf, nbytes);
-
-for (int i = 0; i < len; i++)
-{
-	buf[i]  = buf_recv[i];
-}
