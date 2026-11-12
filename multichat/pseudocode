@@ -1,3 +1,5 @@
+Real code snippet:
+
 while (1){
     poll(pfds, count, 2500);
     char buf[BUFF_SIZE];
@@ -98,3 +100,117 @@ int sendAll(int fd, const char *buf, size_t len)
     }
     return (0);
 }
+
+
+
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+================================================================================
+C++98 refactor merged into the real code snippet
+================================================================================
+
+--- outside: per-client state (refinement #2) ---------------------------------
+
+...
+
+struct Client {
+    std::string inbuf;      // partial line carried across recvs
+    // later: nickname, outbuf, channels...
+};
+
+std::map<int, Client> clients;   // keyed by fd, lives next to pfds
+
+...
+
+--- outside: send helpers -----------------------------------------------------
+
+...
+
+// one fd, loops over partial sends, MSG_NOSIGNAL kills SIGPIPE (refinement #3)
+int sendAll(int fd, const char *buf, size_t len)
+{
+    size_t total = 0;
+    while (total < len)
+    {
+        ssize_t sent = send(fd, buf + total, len - total, MSG_NOSIGNAL);
+        if (sent == -1)
+        {
+            if (errno == EINTR) continue;
+            return (-1);
+        }
+        total += sent;
+    }
+    return (0);
+}
+
+// every client except the listener and the sender
+void broadcast(struct pollfd *pfds, int count, int socketfd, int senderIdx,
+               const std::string &line)
+{
+    for (int j = 0; j < count; j++)
+    {
+        if (pfds[j].fd != socketfd && j != senderIdx)
+            sendAll(pfds[j].fd, line.c_str(), line.size());
+    }
+}
+
+...
+
+--- outside: framing ----------------------------------------------------------
+
+...
+
+// drains every complete line out of inbuf; leftover stays for the next recv
+void handleLines(Client &client, struct pollfd *pfds, int count,
+                 int socketfd, int senderIdx)
+{
+    std::string::size_type pos;
+    while ((pos = client.inbuf.find('\n')) != std::string::npos)
+    {
+        std::string line = client.inbuf.substr(0, pos + 1);
+        broadcast(pfds, count, socketfd, senderIdx, line);
+        client.inbuf.erase(0, pos + 1);
+    }
+}
+
+...
+
+--- the loop ------------------------------------------------------------------
+
+while (1){
+    poll(pfds, count, 2500);
+    char buf[BUFF_SIZE];
+    int bytes_rec;
+
+    for (int i = 0; i < count; i++) {
+    if (pfds[i].revents & POLLIN) { // either accept or recv
+	    if (pfds[i].fd == socketfd) {
+		acceptClient(socketfd, pfds, count);
+	    } else {
+		bool drop = false;
+		if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
+
+		    Client &client = clients[pfds[i].fd];
+		    client.inbuf.append(buf, bytes_rec);
+		    handleLines(client, pfds, count, socketfd, i);
+
+		} else if (!bytes_rec){
+		    drop = true;
+		} else {perror("recv"); drop = true;}
+		if (drop) {
+		    clients.erase(pfds[i].fd);   // drop its buffer too
+		    removeClient(pfds, count, i);
+		    i--;
+		    continue;
+		}
+	    }
+    }}
+}
+
+--- modules -------------------------------------------------------------------
+
+Client + clients map   state
+sendAll                one fd, partial sends, MSG_NOSIGNAL
+broadcast              fan-out, built on sendAll
+handleLines            framing, built on broadcast
+loop body              recv -> append -> handleLines, plus accept/drop
