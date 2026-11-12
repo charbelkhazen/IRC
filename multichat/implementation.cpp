@@ -10,8 +10,32 @@
 #include <unistd.h>
 #include <cerrno>
 #include <poll.h>
+#include <string>
+#include <map>
 
 #define BUFF_SIZE 1024
+#define DEBUG 1
+
+// per-client state; inbuf carries the partial line across recvs
+struct Client
+{
+	std::string inbuf;
+	// later: nickname, outbuf, channels...
+};
+
+// prints a byte range with CR and LF escaped so chunk boundaries stay visible
+void debugDump(const char *label, const char *buf, size_t len)
+{
+	if (!DEBUG) return;
+	std::cout << label << " [" << len << "] \"";
+	for (size_t k = 0; k < len; k++)
+	{
+		if (buf[k] == '\n') std::cout << "\\n";
+		else if (buf[k] == '\r') std::cout << "\\r";
+		else std::cout << buf[k];
+	}
+	std::cout << "\"" << std::endl;
+}
 
 // prints "label: ip:port" for an IPv4 or IPv6 socket address
 void printAddr(const char *label, struct sockaddr *sa)
@@ -64,14 +88,28 @@ void acceptClient(int socketfd, struct pollfd *pfds, int &count)
 	count++;
 }
 
-// forwards len bytes of buf to every client except the listener and the sender
+// forwards a complete line to every client except the listener and the sender
 void broadcast(struct pollfd *pfds, int count, int socketfd, int senderIdx,
-	const char *buf, int len)
+	const std::string &line)
 {
 	for (int j = 0; j < count; j++)
 	{
 		if (pfds[j].fd != socketfd && j != senderIdx)
-			send(pfds[j].fd, buf, len, 0);
+			sendAll(pfds[j].fd, line.c_str(), line.size());
+	}
+}
+
+// drains every complete line out of inbuf; leftover stays for the next recv
+void drainCompleteLines(Client &client, struct pollfd *pfds, int count,
+	int socketfd, int senderIdx)
+{
+	std::string::size_type pos;
+	while ((pos = client.inbuf.find('\n')) != std::string::npos)
+	{
+		std::string line = client.inbuf.substr(0, pos + 1);
+		debugDump("LINE", line.c_str(), line.size());
+		broadcast(pfds, count, socketfd, senderIdx, line);
+		client.inbuf.erase(0, pos + 1);
 	}
 }
 
@@ -118,6 +156,7 @@ int main(int ac, char *av[])
 
 	struct pollfd pfds[100]; //this defines max in members of channel
 	int count = 1;
+	std::map<int, Client> clients; //per-client state, keyed by fd
 
 	pfds[0].fd = socketfd;
 	pfds[0].events = POLLIN;
@@ -134,12 +173,15 @@ int main(int ac, char *av[])
 			} else {
 			    bool drop = false;
 			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
-				std::cout<<"This is the received msg: "; std::cout.write(buf, bytes_rec);
-				broadcast(pfds, count, socketfd, i, buf, bytes_rec);
+				debugDump("RECV", buf, bytes_rec);
+				Client &client = clients[pfds[i].fd];
+				client.inbuf.append(buf, bytes_rec);
+				drainCompleteLines(client, pfds, count, socketfd, i);
 			    } else if (!bytes_rec){
 				drop = true;
 			    } else {perror("recv"); drop = true;}
 			    if (drop) {
+				clients.erase(pfds[i].fd);
 				removeClient(pfds, count, i);
 				i--;
 				continue;
