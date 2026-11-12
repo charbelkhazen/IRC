@@ -48,3 +48,38 @@ for (int j = i; j < old_len; j++){
 	buf[x++] = buf[j];
 old_len = x;
 realloc(buf, old_len)
+
+cpp refactor
+
+// ---- C++98 refactor (line-based framing with std::string) ----
+
+struct Client {
+    std::string inbuf;
+    // later: nickname, outbuf, channels...
+};
+
+// inside the recv branch of the poll loop; client = Client& for pfds[i].fd
+char recv_buf[BUFF_SIZE];
+ssize_t n = recv(pfds[i].fd, recv_buf, BUFF_SIZE, 0);
+
+if (n > 0)
+{
+    client.inbuf.append(recv_buf, n);   // append + grow handled by std::string
+
+    std::string::size_type pos;
+    while ((pos = client.inbuf.find('\n')) != std::string::npos)
+    {
+        std::string line = client.inbuf.substr(0, pos + 1); // line incl '\n'
+
+        // optional strip of trailing "\r\n":
+        // std::string msg = client.inbuf.substr(0, pos);
+        // if (!msg.empty() && msg[msg.size()-1] == '\r') msg.erase(msg.size()-1);
+
+        send_wrapper(line);                 // wraps send() with MSG_NOSIGNAL
+
+        client.inbuf.erase(0, pos + 1);     // push down what remains
+    }
+    // leftover partial line stays in client.inbuf for the next recv
+}
+
+-----------------
