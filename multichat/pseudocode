@@ -1,0 +1,40 @@
+define at the begining
+struct Client
+{
+	std::string inbuf;
+	// later: nickname, outbuf, channels...
+}
+std::map<int, Client> clients;
+then instead
+
+
+int main(int ac, char *av[])
+{
+	...
+	listen(socketfd, 20);
+
+	struct pollfd pfds[100]; //this defines max in members of channel
+	int count = 1;
+	std::map<int, Client> clients; //per-client state, keyed by fd
+
+	pfds[0].fd = socketfd;
+	pfds[0].events = POLLIN;
+
+	while (1){
+		poll(pfds, count, 2500);
+		char buf[BUFF_SIZE];
+		int bytes_rec;
+
+		for (int i = 0; i < count; i++) {
+		if (pfds[i].revents & POLLIN) { // either accept or recv
+			if (pfds[i].fd == socketfd) {
+			    acceptClient(socketfd, pfds, count);
+			} else {
+			    bool drop = false;
+			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
+				debugDump("RECV", buf, bytes_rec);
+				Client &client = clients[pfds[i].fd];
+				client.inbuf.append(buf, bytes_rec);
+				drainCompleteLines(client, pfds, count, socketfd, i);
+			    } else if (!bytes_rec){
+				drop = true;

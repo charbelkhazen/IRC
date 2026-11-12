@@ -1,28 +1,26 @@
->> Make sure flag 1 is correctly implemented
 >> Implement the per client struct (contain fd!! )
->> join leave notification is good
+>> implement join leave notification
+>>implement outgoing buffer + pullout thing
+
 
 >> Implement each of these
 then plan for the project
 
+
+DONE:
 1. Line-based framing 🔴 must-have
- TCP delivers a byte stream, not messages. One recv may give you "HELLO\nWOR" and the next "LD\nHI\n". You must keep a per-client input buffer, append each recv, then extract complete lines (split on \n or \r\n). Without this, every protocol built on top (IRC commands) breaks under real network conditions.
+2. Per-client state struct 🔴 must-have
+3. MSG_NOSIGNAL on every send 🔴 must-have, trivial
 
- 2. Per-client state struct 🔴 must-have
- An int fd isn't enough. Each client needs: nickname, input buffer (for #1), output buffer (for #3), joined channels, etc. Store as std::map<int, Client> keyed by fd, or parallel to pfds. Everything else assumes this exists.
 
- 3. MSG_NOSIGNAL on every send 🔴 must-have, trivial
- Writing to a socket whose peer has closed raises SIGPIPE, which kills your process by default. One flag per send call prevents it (you get EPIPE instead). One-line change, catastrophic bug if omitted.
-
- 4. Outgoing buffer + POLLOUT 🟠 important
- If a client is slow or you broadcast a huge message, send may accept only part of it (or return EWOULDBLOCK). Queue the leftover in that client's outbuf, add POLLOUT to their pfds events; when poll says writable, flush more. Without this, you either block the whole server or drop data silently under load.
-
- 5. Join/leave notifications 🟡 medium
- On accept, broadcast "X joined"; on disconnect, broadcast "X left". Easy once (2) exists. Important because it forces the mental model of server-generated messages (not just forwarding client traffic) — exactly what IRC's PRIVMSG-vs-numeric-replies
- distinction requires.
-
- 6. Dynamic std::vector<pollfd> 🟢 nice-to-have
- Replace pfds[100] with a vector so there's no hard cap. Mechanically simple; mostly about not having an arbitrary limit. IRC subject usually forbids fixed caps, but logically it changes nothing.
+TODO:
+4. Outgoing buffer + POLLOUT 🟠 important
+If a client is slow or you broadcast a huge message, send may accept only part of it (or return EWOULDBLOCK). Queue the leftover in that client's outbuf, add POLLOUT to their pfds events; when poll says writable, flush more. Without this, you either block the whole server or drop data silently under load.
+5. Join/leave notifications 🟡 medium
+On accept, broadcast "X joined"; on disconnect, broadcast "X left". Easy once (2) exists. Important because it forces the mental model of server-generated messages (not just forwarding client traffic) — exactly what IRC's PRIVMSG-vs-numeric-replies
+distinction requires.
+6. Dynamic std::vector<pollfd> 🟢 nice-to-have
+Replace pfds[100] with a vector so there's no hard cap. Mechanically simple; mostly about not having an arbitrary limit. IRC subject usually forbids fixed caps, but logically it changes nothing.
 
 >> make sure you understand everything in plan
 

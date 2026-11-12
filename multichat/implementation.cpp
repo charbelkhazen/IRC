@@ -77,8 +77,10 @@ int sendAll(int fd, const char *buf, size_t len)
 	return (0);
 }
 
-// accepts a pending connection on socketfd and appends it to pfds
-void acceptClient(int socketfd, struct pollfd *pfds, int &count)
+// accepts a pending connection on socketfd, appends it to pfds and registers
+// its per-client state in clients
+void acceptClient(int socketfd, struct pollfd *pfds, int &count,
+	std::map<int, Client> &clients)
 {
 	struct sockaddr_in clientaddr;
 	socklen_t len = sizeof(clientaddr);
@@ -86,6 +88,7 @@ void acceptClient(int socketfd, struct pollfd *pfds, int &count)
 	pfds[count].fd = clientfd;
 	pfds[count].events = POLLIN;
 	count++;
+	clients[clientfd] = Client();
 }
 
 // forwards a complete line to every client except the listener and the sender
@@ -166,7 +169,7 @@ int main(int ac, char *av[])
 		for (int i = 0; i < count; i++) {
 		if (pfds[i].revents & POLLIN) { // either accept or recv
 			if (pfds[i].fd == socketfd) {
-			    acceptClient(socketfd, pfds, count);
+			    acceptClient(socketfd, pfds, count, clients);
 			} else {
 			    bool drop = false;
 			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
