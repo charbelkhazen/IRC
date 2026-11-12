@@ -127,9 +127,6 @@ int main(int ac, char *av[])
 	struct addrinfo hints, *res;
 	int status;
 	int socketfd;
-	struct sockaddr_storage their_addr;
-	socklen_t addr_size = sizeof(their_addr);
-	int clientfd;
 
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_family = AF_UNSPEC;
