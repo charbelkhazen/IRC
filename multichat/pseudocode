@@ -75,9 +75,26 @@ if (n > 0)
         // std::string msg = client.inbuf.substr(0, pos);
         // if (!msg.empty() && msg[msg.size()-1] == '\r') msg.erase(msg.size()-1);
 
-        send_wrapper(line);                 // wraps send() with MSG_NOSIGNAL
+        broadcast(pfds, count, socketfd, i, line.c_str(), line.size());
 
         client.inbuf.erase(0, pos + 1);     // push down what remains
     }
     // leftover partial line stays in client.inbuf for the next recv
+}
+
+// broadcast's inner send() replaced by this (refinement #3)
+int sendAll(int fd, const char *buf, size_t len)
+{
+    size_t total = 0;
+    while (total < len)
+    {
+        ssize_t sent = send(fd, buf + total, len - total, MSG_NOSIGNAL);
+        if (sent == -1)
+        {
+            if (errno == EINTR) continue;
+            return (-1);
+        }
+        total += sent;
+    }
+    return (0);
 }
