@@ -12,6 +12,7 @@
 #include <poll.h>
 #include <string>
 #include <map>
+#include <sstream>
 
 #define BUFF_SIZE 1024
 #define DEBUG 1
@@ -19,8 +20,9 @@
 // per-client state; inbuf carries the partial line across recvs
 struct Client
 {
+	std::string nickname;
 	std::string inbuf;
-	// later: nickname, outbuf, channels...
+	// later: outbuf, channels...
 };
 
 // prints a byte range with CR and LF escaped so chunk boundaries stay visible
@@ -88,7 +90,10 @@ void acceptClient(int socketfd, struct pollfd *pfds, int &count,
 	pfds[count].fd = clientfd;
 	pfds[count].events = POLLIN;
 	count++;
-	clients[clientfd] = Client();
+
+	std::ostringstream oss;
+	oss << "Client" << clientfd;
+	clients[clientfd].nickname = oss.str();
 }
 
 // forwards a complete line to every client except the listener and the sender
