@@ -161,8 +161,8 @@ void broadcast(struct pollfd *pfds, int count, int socketfd, int senderIdx,
 ...
 
 // drains every complete line out of inbuf; leftover stays for the next recv
-void handleLines(Client &client, struct pollfd *pfds, int count,
-                 int socketfd, int senderIdx)
+void drainCompleteLines(Client &client, struct pollfd *pfds, int count,
+                        int socketfd, int senderIdx)
 {
     std::string::size_type pos;
     while ((pos = client.inbuf.find('\n')) != std::string::npos)
@@ -192,7 +192,7 @@ while (1){
 
 		    Client &client = clients[pfds[i].fd];
 		    client.inbuf.append(buf, bytes_rec);
-		    handleLines(client, pfds, count, socketfd, i);
+		    drainCompleteLines(client, pfds, count, socketfd, i);
 
 		} else if (!bytes_rec){
 		    drop = true;
@@ -212,5 +212,5 @@ while (1){
 Client + clients map   state
 sendAll                one fd, partial sends, MSG_NOSIGNAL
 broadcast              fan-out, built on sendAll
-handleLines            framing, built on broadcast
-loop body              recv -> append -> handleLines, plus accept/drop
+drainCompleteLines     framing, built on broadcast
+loop body              recv -> append -> drainCompleteLines, plus accept/drop
