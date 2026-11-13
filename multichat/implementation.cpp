@@ -13,6 +13,7 @@
 #include <string>
 #include <map>
 #include <sstream>
+#include <vector>
 
 #define BUFF_SIZE 1024
 #define DEBUG 1
@@ -91,17 +92,13 @@ void broadcast(std::map<int, Client> &clients, int senderfd,
 	}
 }
 
-// accepts a pending connection on socketfd, appends it to pfds and registers
-// its per-client state in clients
-void acceptClient(int socketfd, struct pollfd *pfds, int &count,
-	std::map<int, Client> &clients)
+// accepts a pending connection on socketfd and registers its per-client state;
+// pfds is derived from clients, so it is not touched here
+void acceptClient(int socketfd, std::map<int, Client> &clients)
 {
 	struct sockaddr_in clientaddr;
 	socklen_t len = sizeof(clientaddr);
 	int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
-	pfds[count].fd = clientfd;
-	pfds[count].events = POLLIN;
-	count++;
 
 	std::ostringstream oss;
 	oss << "Client" << clientfd;
@@ -121,22 +118,16 @@ bool extractLine(std::string &inbuf, std::string &line)
 	return (true);
 }
 
-// announces the departure, then drops the client from clients and from pfds
-// by swapping in the last one
-void disconnectClient(struct pollfd *pfds, int &count, int i,
-	std::map<int, Client> &clients)
+// announces the departure, then drops the client from clients and closes its fd
+void disconnectClient(std::map<int, Client> &clients, int fd)
 {
-	int fd = pfds[i].fd;
-
 	std::map<int, Client>::iterator it = clients.find(fd);
-	if (it != clients.end())
-	{
-		broadcast(clients, fd, it->second.nickname + " has left\n");
-		clients.erase(it);
-	}
+	if (it == clients.end())
+		return;
+
+	broadcast(clients, fd, it->second.nickname + " has left\n");
+	clients.erase(it);
 	close(fd);
-	pfds[i] = pfds[count - 1];
-	count--;
 }
 
 int main(int ac, char *av[])
@@ -169,46 +160,68 @@ int main(int ac, char *av[])
 
 	listen(socketfd, 20);
 
-	struct pollfd pfds[100]; //this defines max in members of channel
-	int count = 1;
-	std::map<int, Client> clients; //per-client state, keyed by fd
-
-	pfds[0].fd = socketfd;
-	pfds[0].events = POLLIN;
+	std::vector<struct pollfd> pfds; //derived view of clients, rebuilt each loop
+	std::map<int, Client> clients; //per-client state, keyed by fd; the truth
 
 	while (1){
-		poll(pfds, count, 2500);
-		char buf[BUFF_SIZE];
-		int bytes_rec;
+		// rebuild the poll set from clients; clear() keeps the capacity
+		pfds.clear();
 
-		for (int i = 0; i < count; i++) {
-		if (pfds[i].revents & POLLIN) { // either accept or recv
-			if (pfds[i].fd == socketfd) {
-			    acceptClient(socketfd, pfds, count, clients);
-			} else {
-			    bool drop = false;
-			    if ((bytes_rec = recv(pfds[i].fd, buf, BUFF_SIZE, 0)) > 0) {
-				debugDump("RECV", buf, bytes_rec);
-				Client &client = clients[pfds[i].fd];
-				client.inbuf.append(buf, bytes_rec);
+		struct pollfd p;
+		p.revents = 0;
+		p.fd = socketfd;
+		p.events = POLLIN;
+		pfds.push_back(p);
+
+		for (std::map<int, Client>::iterator it = clients.begin();
+			it != clients.end(); ++it)
+		{
+			p.fd = it->first;
+			p.events = POLLIN; //later: | POLLOUT when outbuf is non-empty
+			pfds.push_back(p);
+		}
+
+		poll(&pfds[0], pfds.size(), 2500);
+
+		for (size_t i = 0; i < pfds.size(); i++)
+		{
+			if (!pfds[i].revents) continue;
+			int fd = pfds[i].fd;
+
+			if (fd == socketfd)
+			{
+				acceptClient(socketfd, clients);
+				continue;
+			}
+
+			std::map<int, Client>::iterator it = clients.find(fd);
+			if (it == clients.end()) continue; //already dropped this round
+
+			if (pfds[i].revents & POLLIN)
+			{
+				char buf[BUFF_SIZE];
+				ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
+				if (n <= 0)
+				{
+					if (n < 0) perror("recv");
+					disconnectClient(clients, fd);
+					continue;
+				}
+				debugDump("RECV", buf, n);
+				it->second.inbuf.append(buf, n);
 
 				std::string line;
-				while (extractLine(client.inbuf, line))
+				while (extractLine(it->second.inbuf, line))
 				{
 					debugDump("LINE", line.c_str(), line.size());
-					broadcast(clients, pfds[i].fd, line);
+					broadcast(clients, fd, line);
 				}
-			    } else if (!bytes_rec){
-				drop = true;
-			    } else {perror("recv"); drop = true;}
-			    if (drop) {
-				disconnectClient(pfds, count, i, clients);
-				i--;
-				continue;
-			    }
 			}
-		}}
+		}
 	}
-	for (int i = 0; i < count; i++) { close(pfds[i].fd);}
+	for (std::map<int, Client>::iterator it = clients.begin();
+		it != clients.end(); ++it)
+		close(it->first);
+	close(socketfd);
 	freeaddrinfo(res); 
 }
