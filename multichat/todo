@@ -1,10 +1,5 @@
->> Implement the per client struct (contain fd!! )
->> implement join leave notification
->>implement outgoing buffer + pullout thing
-
-
->> Implement each of these
-then plan for the project
+>> client joined and client left messages
+>> dont include io inside of functions !! -> don't include send() in the function, have it instead write to bufout in struct
 
 
 DONE:
@@ -17,12 +12,11 @@ TODO:
 4. Outgoing buffer + POLLOUT 🟠 important
 If a client is slow or you broadcast a huge message, send may accept only part of it (or return EWOULDBLOCK). Queue the leftover in that client's outbuf, add POLLOUT to their pfds events; when poll says writable, flush more. Without this, you either block the whole server or drop data silently under load.
 5. Join/leave notifications 🟡 medium
-On accept, broadcast "X joined"; on disconnect, broadcast "X left". Easy once (2) exists. Important because it forces the mental model of server-generated messages (not just forwarding client traffic) — exactly what IRC's PRIVMSG-vs-numeric-replies
-distinction requires.
+On accept, broadcast "X joined"; on disconnect, broadcast "X left". Easy once (2) exists. Important because it forces the mental model of server-generated messages (not just forwarding client traffic) — exactly what IRC's PRIVMSG-vs-numeric-replies distinction requires.
+
 6. Dynamic std::vector<pollfd> 🟢 nice-to-have
 Replace pfds[100] with a vector so there's no hard cap. Mechanically simple; mostly about not having an arbitrary limit. IRC subject usually forbids fixed caps, but logically it changes nothing.
 
 >> make sure you understand everything in plan
 
 >> Start
-

@@ -79,6 +79,18 @@ int sendAll(int fd, const char *buf, size_t len)
 	return (0);
 }
 
+// forwards a line to every client except senderfd; senderfd = -1 excludes none
+void broadcast(std::map<int, Client> &clients, int senderfd,
+	const std::string &line)
+{
+	for (std::map<int, Client>::iterator it = clients.begin();
+		it != clients.end(); ++it)
+	{
+		if (it->first == senderfd) continue;
+		sendAll(it->first, line.c_str(), line.size());
+	}
+}
+
 // accepts a pending connection on socketfd, appends it to pfds and registers
 // its per-client state in clients
 void acceptClient(int socketfd, struct pollfd *pfds, int &count,
@@ -96,29 +108,15 @@ void acceptClient(int socketfd, struct pollfd *pfds, int &count,
 	clients[clientfd].nickname = oss.str();
 }
 
-// forwards a complete line to every client except the listener and the sender
-void broadcast(struct pollfd *pfds, int count, int socketfd, int senderIdx,
-	const std::string &line)
+// pops the first complete line out of inbuf into line; false if none yet
+bool extractLine(std::string &inbuf, std::string &line)
 {
-	for (int j = 0; j < count; j++)
-	{
-		if (pfds[j].fd != socketfd && j != senderIdx)
-			sendAll(pfds[j].fd, line.c_str(), line.size());
-	}
-}
-
-// drains every complete line out of inbuf; leftover stays for the next recv
-void drainCompleteLines(Client &client, struct pollfd *pfds, int count,
-	int socketfd, int senderIdx)
-{
-	std::string::size_type pos;
-	while ((pos = client.inbuf.find('\n')) != std::string::npos)
-	{
-		std::string line = client.inbuf.substr(0, pos + 1);
-		debugDump("LINE", line.c_str(), line.size());
-		broadcast(pfds, count, socketfd, senderIdx, line);
-		client.inbuf.erase(0, pos + 1);
-	}
+	std::string::size_type pos = inbuf.find('\n');
+	if (pos == std::string::npos)
+		return (false);
+	line = inbuf.substr(0, pos + 1);
+	inbuf.erase(0, pos + 1);
+	return (true);
 }
 
 // closes client at index i and removes it from pfds by swapping in the last one
@@ -181,7 +179,13 @@ int main(int ac, char *av[])
 				debugDump("RECV", buf, bytes_rec);
 				Client &client = clients[pfds[i].fd];
 				client.inbuf.append(buf, bytes_rec);
-				drainCompleteLines(client, pfds, count, socketfd, i);
+
+				std::string line;
+				while (extractLine(client.inbuf, line))
+				{
+					debugDump("LINE", line.c_str(), line.size());
+					broadcast(clients, pfds[i].fd, line);
+				}
 			    } else if (!bytes_rec){
 				drop = true;
 			    } else {perror("recv"); drop = true;}
