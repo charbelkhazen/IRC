@@ -104,7 +104,11 @@ void acceptClient(int socketfd, std::map<int, Client> &clients)
 	oss << "Client" << clientfd;
 	clients[clientfd].nickname = oss.str();
 
-	broadcast(clients, -1, clients[clientfd].nickname + " has joined\n");
+	const std::string &nick = clients[clientfd].nickname;
+	std::string welcome = "Welcome, " + nick + "\n";
+
+	sendAll(clientfd, welcome.c_str(), welcome.size());   // reply to the joiner
+	broadcast(clients, clientfd, nick + " has joined\n"); // notify everyone else
 }
 
 // pops the first complete line out of inbuf into line; false if none yet
