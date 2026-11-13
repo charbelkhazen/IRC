@@ -121,10 +121,20 @@ bool extractLine(std::string &inbuf, std::string &line)
 	return (true);
 }
 
-// closes client at index i and removes it from pfds by swapping in the last one
-void removeClient(struct pollfd *pfds, int &count, int i)
+// announces the departure, then drops the client from clients and from pfds
+// by swapping in the last one
+void disconnectClient(struct pollfd *pfds, int &count, int i,
+	std::map<int, Client> &clients)
 {
-	close(pfds[i].fd);
+	int fd = pfds[i].fd;
+
+	std::map<int, Client>::iterator it = clients.find(fd);
+	if (it != clients.end())
+	{
+		broadcast(clients, fd, it->second.nickname + " has left\n");
+		clients.erase(it);
+	}
+	close(fd);
 	pfds[i] = pfds[count - 1];
 	count--;
 }
@@ -192,8 +202,7 @@ int main(int ac, char *av[])
 				drop = true;
 			    } else {perror("recv"); drop = true;}
 			    if (drop) {
-				clients.erase(pfds[i].fd);
-				removeClient(pfds, count, i);
+				disconnectClient(pfds, count, i, clients);
 				i--;
 				continue;
 			    }
