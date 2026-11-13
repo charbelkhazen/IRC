@@ -106,6 +106,8 @@ void acceptClient(int socketfd, struct pollfd *pfds, int &count,
 	std::ostringstream oss;
 	oss << "Client" << clientfd;
 	clients[clientfd].nickname = oss.str();
+
+	broadcast(clients, -1, clients[clientfd].nickname + " has joined\n");
 }
 
 // pops the first complete line out of inbuf into line; false if none yet

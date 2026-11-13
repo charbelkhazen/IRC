@@ -228,7 +228,33 @@ Note: the optimal solutin might not need to review everything, perhaps a small t
  ├─────────────┼───────────────┼─────────┤
  │ sendAll     │ one fd        │ syscall │
  └─────────────┴───────────────┴─────────┘
- @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+void broadcast(std::map<int, Client> &clients, int senderfd, const std::string &line)
+
+I would like to implement step 5
+
+in acceptClient
+I will use broadcast and I would input clients , the client fd and the line as nickname + "has joined"
+
+I would suggest using broadcast with second parameter being -1 in acceptClient and removeClient
+
+and in removeClient
+I will have to slightly refactor the function...
+but let's not address this right now before validating the first broadcast call in acceptClient
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+void removeClient(struct pollfd *pfds, int &count, int i)
+{
+	close(pfds[i].fd);
+	pfds[i] = pfds[count - 1];
+	count--;
+}
+
+we close the fd
+???we substitute last in poll with the one there 
+count--??Do I even need this 
 
 
+I need to remove from clients!!
+I am not sure if it even translates into the same thing
 
