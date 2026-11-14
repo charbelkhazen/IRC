@@ -7,14 +7,12 @@ DONE:
 2. Per-client state struct 🔴 must-have
 3. MSG_NOSIGNAL on every send 🔴 must-have, trivial
 5. Join/leave notifications 🟡 medium
+6. Dynamic std::vector<pollfd> 🟢 nice-to-have
 
 
 TODO:
 4. Outgoing buffer + POLLOUT 🟠 important
 If a client is slow or you broadcast a huge message, send may accept only part of it (or return EWOULDBLOCK). Queue the leftover in that client's outbuf, add POLLOUT to their pfds events; when poll says writable, flush more. Without this, you either block the whole server or drop data silently under load.
-
-6. Dynamic std::vector<pollfd> 🟢 nice-to-have
-Replace pfds[100] with a vector so there's no hard cap. Mechanically simple; mostly about not having an arbitrary limit. IRC subject usually forbids fixed caps, but logically it changes nothing.
 
 >> make sure you understand everything in plan
 
