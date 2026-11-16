@@ -1,0 +1,63 @@
+What you know + What you can act upon
+
+15 min :
+
+My rationale:
+
+The issue is a blocking send()
+The send gets blocked whenever the send kernel buffer is full
+The send could get blocked mid sendAll() or at first send() in sendAll()
+There are four send() syscall occurrences: broadcast line, broadcast client connect and broacast client disconnect and 1 sendall for client connect:
+1 - In recv section you receive up to line and then broadcast it
+2 - You broadcast that client has connected
+3 - You broadcast that client has disconnected
+4 - You send to client welcome upon connection
+
+Our goal is to stop the blocking of send
+
+Let me think though how could I solve the issue
+
+pollout is set when kernel is ready to send
+so in the events to track by poll() I could also track pollout
+
+Concretely I would need write something like this: pfd.events = POLLIN | POLLOUT;
+to all pfds in array of tracked fds by poll
+
+in @implementation I'd need to replace
+p.events = POLLIN;  by p.events = POLLIN | POLLOUT; 
+
+why do we need outbuf:
+bcz everything I want to send is formed by handling pollin
+it is in the pollin handler not the pollout handler
+
+If revent matches pollin
+I just receive and appends some outbuf defined in client struct (?what about server wanting to send some message, should he too be able to have an outbuf attatched to it) 
+if revent matches pollout
+then I send whatever is outbuf
+
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@SIDENOTE@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+- you dont pollout all the time, only when there is an outbuf waiting
+- outbuf corresponds to recipient's outbuf, not the sender, and server will never be the recipient.
+
+but why, have outbuf as the recipient outbuf, rather than the sender outbuf
+
+raised:
+Non-blocking sockets (fcntl(fd, F_SETFL, O_NONBLOCK)). POLLOUT means "some room", not "room for everything". On a blocking socket, a send bigger than the free space still blocks. Non-blocking makes it send what fits and return.
+
+My interpretation:
+So even if there is still space in the send kernel buf, the send could still block
+note: If socket is non blocking (fcntl non blocking) then the send would return -1 or some error like EWOULDBLOCK
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@SIDENOTE@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+
+??Questions blockin me??
+- outbuf should be attached to server too!!
+- I should have only one send() syscall in the pollout handler otherwise there could still be a blocking send()
+- But there should be some var tracking the len of the outbuf you want to send right? 
+
+
+- If I want to make send non blocking do I need to make socketfd related to it non blocking ? that's it
+
+
+Important note:
+!!line frame is a recv thing it is not a sendall thing

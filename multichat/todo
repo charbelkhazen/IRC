@@ -1,4 +1,5 @@
->> Do I need to include the pfds??? Review the pfds and the utility of count
+>>  
+
 >> dont include io inside of functions !! -> don't include send() in the function, have it instead write to bufout in struct
 
 

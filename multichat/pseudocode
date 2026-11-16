@@ -54,3 +54,11 @@ So to avoid blocking send we need to avoid both blockings
 now to avoid 1, we can use pollout, in this case, only if pollout : send. And thus in case the buffer is full pullout is not set and thus no send occurs
 
 But I don't understand how could we avoid the second scenario, I mean if kernel doesn have enough space the use of pullout is not sufficient , as pullout is set when kernel's send buffer has enough space to proceed part of the sent message
+
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+fcntl
+outbuff+= ?? what about the line delimiter
+
+
+
