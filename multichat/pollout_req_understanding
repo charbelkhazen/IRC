@@ -1,4 +1,4 @@
-What you know + What you can act upon
+Diagnostic, understand the whole issue, focus on main issue
 
 15 min :
 
@@ -37,15 +37,27 @@ then I send whatever is outbuf
 
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@SIDENOTE@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 - you dont pollout all the time, only when there is an outbuf waiting
+
 - outbuf corresponds to recipient's outbuf, not the sender, and server will never be the recipient.
 
-but why, have outbuf as the recipient outbuf, rather than the sender outbuf
+?????but why, have outbuf as the recipient outbuf, rather than the sender outbuf
 
 raised:
 Non-blocking sockets (fcntl(fd, F_SETFL, O_NONBLOCK)). POLLOUT means "some room", not "room for everything". On a blocking socket, a send bigger than the free space still blocks. Non-blocking makes it send what fits and return.
-
 My interpretation:
-So even if there is still space in the send kernel buf, the send could still block
+So even if there is still space in the send kernel buf, the send could still block.
+So blocking is not only when kernel buf is full its also when it has not as much space as send requires
+!!So here pollout might be set, but send might still block!!
+what if you use non blocking socket:
+	- then no blocking would occur
+	- it would fail (-1 or EWOULDBLOCK err)
+
+	- CONTAGIOUS???????????
+		what about other blocking syscalls? recv()
+		I dont really see an issue with it:
+			if recv is 10 and sent is 1000:
+				then you recv 10 then pollin is still set, you re-enter pollin handling
+
 note: If socket is non blocking (fcntl non blocking) then the send would return -1 or some error like EWOULDBLOCK
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@SIDENOTE@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
@@ -58,6 +70,8 @@ note: If socket is non blocking (fcntl non blocking) then the send would return 
 
 - If I want to make send non blocking do I need to make socketfd related to it non blocking ? that's it
 
+- V.important if recv is 10 but you recv 1000, what happens in terms of new line handling
 
 Important note:
+
 !!line frame is a recv thing it is not a sendall thing
