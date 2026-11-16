@@ -152,8 +152,12 @@ setting socket to non blocking I would end up with an err (EWOULDBLOCK) on send(
 
 in terms of pseudocode:
 it consists of adding a fcntl non blocking on each fd for each client in clients
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+important note on why to use fctnl 
 
-
+if kernel buffer has only 2kb left 
+send(fd, buf, 10 KB)  -> copies 2 KB, then SLEEPS until the other 8 KB fit
+even if pollout is used before sending So POLLOUT plus a blocking socket can still block.
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
 
 Important note:
