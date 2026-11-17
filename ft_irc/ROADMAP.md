@@ -32,7 +32,7 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 ## Phase 0: compliance (one file, small diffs)
 - [x] 1. args `<port> <password>`, validated
 - [x] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
-- [ ] 3. `accept` checked (on -1, return without registering); `fcntl` checked
+- [x] 3. `accept` checked (on -1, return without registering); `fcntl` checked
 - [ ] 4. `poll` checked: `EINTR` → continue, other error → stop
 - [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable
 - [ ] 6. `extractLine` strips `\r\n` / `\n`; `inbuf` > 512 bytes without newline → drop the client
@@ -88,5 +88,6 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 
 ## Phase 6: hardening
 - [ ] 31. nc -C partial data, about 100 clients, clients killed abruptly, slow reader + flood, very long lines, empty lines, commands before registration, duplicate nicks, valgrind
-- [ ] 32. Full irssi flow covering every feature in the subject, plus a second client (nc) in the same channel
-- [ ] 33. Bonus parts only after all of the above passes
+- [ ] 32. Out of fds (`accept` → EMFILE/ENFILE): today the queued connection keeps the listener ready → poll spins at 100% CPU. Fix: `acceptPaused = true` → listener left out of pfds; `disconnectClient` resets it. (Spare-fd trick needs `open()`, not allowed.) Test: `ulimit -n 6` + 3 clients, server CPU time stays flat
+- [ ] 33. Full irssi flow covering every feature in the subject, plus a second client (nc) in the same channel
+- [ ] 34. Bonus parts only after all of the above passes

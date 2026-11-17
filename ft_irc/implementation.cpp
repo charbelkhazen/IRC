@@ -119,7 +119,13 @@ void acceptClient(int socketfd, std::map<int, Client> &clients)
 	struct sockaddr_in clientaddr;
 	socklen_t len = sizeof(clientaddr);
 	int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
-	fcntl(clientfd, F_SETFL, O_NONBLOCK);
+	if (clientfd == -1)
+		return;                                   // nothing pending / no fd left: register nothing
+	if (fcntl(clientfd, F_SETFL, O_NONBLOCK) == -1)
+	{
+		close(clientfd);                          // never keep a blocking client fd
+		return;
+	}
 
 	std::ostringstream oss;
 	oss << "Client" << clientfd;
