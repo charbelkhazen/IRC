@@ -14,16 +14,19 @@
 #include <map>
 #include <sstream>
 #include <vector>
+#include <fcntl.h>
 
 #define BUFF_SIZE 1024
 #define DEBUG 1
 
-// per-client state; inbuf carries the partial line across recvs
+// per-client state; inbuf carries the partial line across recvs,
+// outbuf holds bytes queued for this client but not yet accepted by the kernel
 struct Client
 {
 	std::string nickname;
 	std::string inbuf;
-	// later: outbuf, channels...
+	std::string outbuf;
+	// later: channels...
 };
 
 // prints a byte range with CR and LF escaped so chunk boundaries stay visible
@@ -62,25 +65,24 @@ void printAddr(const char *label, struct sockaddr *sa)
 	std::cout << label << ": " << ipstr << ":" << port << std::endl;
 }
 
-// sends all len bytes of buf, looping over partial sends; returns 0 or -1
-int sendAll(int fd, const char *buf, size_t len)
+// one send of whatever fits; the rest stays queued for the next POLLOUT
+// returns false if the connection is dead
+bool flushOutbuf(Client &client, int fd)
 {
-	size_t total = 0;
-	while (total < len)
+	ssize_t n = send(fd, client.outbuf.c_str(), client.outbuf.size(),
+		MSG_NOSIGNAL);
+	if (n > 0)
 	{
-		ssize_t bytes_sent = send(fd, buf + total, len - total, MSG_NOSIGNAL);
-		if (bytes_sent == -1)
-		{
-			if (errno == EINTR) continue;
-			perror("send");
-			return (-1);
-		}
-		total += bytes_sent;
+		client.outbuf.erase(0, n);
+		return (true);
 	}
-	return (0);
+	if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+		return (true); // no room / interrupted: retry on next POLLOUT
+	perror("send");
+	return (false); // EPIPE, ECONNRESET...
 }
 
-// forwards a line to every client except senderfd; senderfd = -1 excludes none
+// queues a line for every client except senderfd; senderfd = -1 excludes none
 void broadcast(std::map<int, Client> &clients, int senderfd,
 	const std::string &line)
 {
@@ -88,7 +90,7 @@ void broadcast(std::map<int, Client> &clients, int senderfd,
 		it != clients.end(); ++it)
 	{
 		if (it->first == senderfd) continue;
-		sendAll(it->first, line.c_str(), line.size());
+		it->second.outbuf += line;
 	}
 }
 
@@ -99,16 +101,15 @@ void acceptClient(int socketfd, std::map<int, Client> &clients)
 	struct sockaddr_in clientaddr;
 	socklen_t len = sizeof(clientaddr);
 	int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
+	fcntl(clientfd, F_SETFL, O_NONBLOCK);
 
 	std::ostringstream oss;
 	oss << "Client" << clientfd;
-	clients[clientfd].nickname = oss.str();
+	Client &client = clients[clientfd];
+	client.nickname = oss.str();
 
-	const std::string &nick = clients[clientfd].nickname;
-	std::string welcome = "Welcome, " + nick + "\n";
-
-	sendAll(clientfd, welcome.c_str(), welcome.size());   // reply to the joiner
-	broadcast(clients, clientfd, nick + " has joined\n"); // notify everyone else
+	client.outbuf += "Welcome, " + client.nickname + "\n";           // reply to the joiner
+	broadcast(clients, clientfd, client.nickname + " has joined\n"); // notify the others
 }
 
 // pops the first complete line out of inbuf into line; false if none yet
@@ -181,7 +182,8 @@ int main(int ac, char *av[])
 			it != clients.end(); ++it)
 		{
 			p.fd = it->first;
-			p.events = POLLIN; //later: | POLLOUT when outbuf is non-empty
+			// POLLOUT only when something is queued, otherwise poll never sleeps
+			p.events = POLLIN | (it->second.outbuf.empty() ? 0 : POLLOUT);
 			pfds.push_back(p);
 		}
 
@@ -205,20 +207,39 @@ int main(int ac, char *av[])
 			{
 				char buf[BUFF_SIZE];
 				ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
-				if (n <= 0)
+				if (n > 0)
+				{
+					debugDump("RECV", buf, n);
+					it->second.inbuf.append(buf, n);
+
+					std::string line;
+					while (extractLine(it->second.inbuf, line))
+					{
+						debugDump("LINE", line.c_str(), line.size());
+						broadcast(clients, fd, line);
+					}
+				}
+				else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK
+					&& errno != EINTR))
 				{
 					if (n < 0) perror("recv");
 					disconnectClient(clients, fd);
 					continue;
 				}
-				debugDump("RECV", buf, n);
-				it->second.inbuf.append(buf, n);
+				// else: spurious wakeup, nothing to read; fall through to POLLOUT
+			}
+			else if (pfds[i].revents & (POLLHUP | POLLERR))
+			{
+				disconnectClient(clients, fd); // dead without readable data
+				continue;
+			}
 
-				std::string line;
-				while (extractLine(it->second.inbuf, line))
+			if (pfds[i].revents & POLLOUT)
+			{
+				if (!flushOutbuf(it->second, fd))
 				{
-					debugDump("LINE", line.c_str(), line.size());
-					broadcast(clients, fd, line);
+					disconnectClient(clients, fd);
+					continue;
 				}
 			}
 		}

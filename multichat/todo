@@ -1,6 +1,12 @@
->>  
+>>
+Now that I have build a pet project @implementation.cpp
+I would like to use this project to build the mini IRC server project defined in @subject
+Please read and understand the IRC project requirements and understand what I did in my pet project @implementation
+I want to build on the @implementation code the project defined in @subject
 
->> dont include io inside of functions !! -> don't include send() in the function, have it instead write to bufout in struct
+You need to be strategic for this, suggest a roadmap
+start with the most consequential changes and needed implementations
+Suggest an intelligent order of fix
 
 
 DONE:
@@ -9,33 +15,5 @@ DONE:
 3. MSG_NOSIGNAL on every send 🔴 must-have, trivial
 5. Join/leave notifications 🟡 medium
 6. Dynamic std::vector<pollfd> 🟢 nice-to-have
-
-
-TODO:
 4. Outgoing buffer + POLLOUT 🟠 important
-If a client is slow or you broadcast a huge message, send may accept only part of it (or return EWOULDBLOCK). Queue the leftover in that client's outbuf, add POLLOUT to their pfds events; when poll says writable, flush more. Without this, you either block the whole server or drop data silently under load.
 
->> make sure you understand everything in plan
-
->> Start
-
-
->> sendAll keeps calling send() until every byte is out. If one client is slow, the whole server waits on it. Right now broadcast already works this way, so the welcome adds no new problem.
-
-Refinement #4 changes this: instead of sending straight away, you put the message in that client's outgoing buffer (outbuf += msg), and poll tells you when the socket can take more data. At that point you'll swap sendAll(clientfd, welcome...) for outbuf += welcome. It's a one-line change later, so it's fine to use sendAll today.
-
-
->>2. POLLHUP / POLLERR aren't handled
-
-poll can wake you up for several reasons, stored in revents:
-- POLLIN: there's data to read, or the peer closed (then recv returns 0).
-- POLLHUP: the connection hung up.
-- POLLERR: a socket error.
-
-Your loop does this:
-if (!pfds[i].revents) continue;     // something happened...
-...
-if (pfds[i].revents & POLLIN) {...} // ...but only POLLIN is acted on
-If a socket ever reported only POLLHUP or POLLERR (no POLLIN), nothing would handle it. The client would never be disconnected, and poll would keep waking up for it straight away, so the loop would spin.
-
- It works today, but by luck rather than by design. The robust fix, best done during #4, is to disconnect if revents & (POLLHUP | POLLERR) too.
