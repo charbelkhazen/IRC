@@ -1,0 +1,92 @@
+# ft_irc roadmap (built on multichat/implementation.cpp)
+
+Workflow: Claude proposes a step → I give feedback → proceed or not.
+Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke test, commit.
+
+## Compliance review: subject vs current implementation.cpp
+
+| Requirement | Status | Action |
+|---|---|---|
+| Binary `ircserv`, Makefile `NAME all clean fclean re` | ✗ (`a.out`) | New Makefile, `-Wall -Wextra -Werror -std=c++98` |
+| C++98 | ✓ | keep `-pedantic` |
+| Only the allowed functions | ⚠ `memset`, `perror` not in the list | `addrinfo hints = addrinfo();`, errors via `std::cerr` |
+| `./ircserv <port> <password>` | ✗ (currently host, port) | check arg count, port number 1–65535, password not empty |
+| No fork | ✓ | — |
+| All I/O non-blocking | ⚠ clients ✓, listener ✗ | `fcntl(listenfd, F_SETFL, O_NONBLOCK)` |
+| One poll(); recv/send/accept only after poll | ✓ | never call `send` outside `flushOutbuf` |
+| Several clients, no hang | ✓ outbuf + POLLOUT | unchecked `accept` (-1) puts `clients[-1]` in the map → fix |
+| TCP v4/v6 | ✓ | `getaddrinfo(NULL, port)` with `AI_PASSIVE` |
+| Partial data (`com^Dman^Dd`) | ✓ framing | strip `\r`; cap `inbuf` at 512 bytes |
+| Low bandwidth | ✓ outbuf | optional outbuf cap ("SendQ exceeded") |
+| Reference client | ✗ | **irssi** |
+| Auth / nickname / username | ✗ | Phase 3 |
+| Join, private messages, forward channel messages to the other members | ✗ (currently broadcasts to everyone) | Phase 4 |
+| Operators vs regular users; KICK INVITE TOPIC MODE itkol | ✗ | Phase 5 |
+| Clean code | ✗ (one file) | Phase 1 |
+| Not in the subject but needed | ✗ | no exit path (cleanup unreachable), poll/socket/listen unchecked, no SO_REUSEADDR, no SIGPIPE ignore (MSG_NOSIGNAL is Linux-only) |
+
+## Step 0: protect the pet project
+- [x] Commit the current #4 work
+- [x] Create `IRC/ft_irc/` from a copy of `implementation.cpp` (+ Makefile, root .gitignore); rename to main.cpp in Phase 1
+
+## Phase 0: compliance (one file, small diffs)
+- [ ] 1. args `<port> <password>`, validated
+- [ ] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
+- [ ] 3. `accept` checked (on -1, return without registering); `fcntl` checked
+- [ ] 4. `poll` checked: `EINTR` → continue, other error → stop
+- [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable
+- [ ] 6. `extractLine` strips `\r\n` / `\n`; `inbuf` > 512 bytes without newline → drop the client
+
+Done when: the nc -C com/man/d test works, an immediate restart works (no bind failure), Ctrl-C exits cleanly, valgrind clean.
+
+## Phase 1: structure (pure move first, no behavior change)
+```
+main.cpp            args, signals, Server s(port, pass); s.run();
+Server.hpp/.cpp     listenfd, password, clients map, channels map, poll loop,
+                    acceptClient, handleRead, handleWrite, sweep, sendTo, findByNick
+Client.hpp/.cpp     fd, nick, user, realname, host, inbuf, outbuf, passOk, registered, dead
+Channel.hpp/.cpp    (empty shell for now)
+Message.hpp/.cpp    parser (Phase 2)
+Commands.cpp        one handler per command
+Replies.hpp         numeric reply formatting
+Makefile
+```
+- [ ] 7. Pure move commit, behavior unchanged
+- [ ] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
+- [ ] 9. Read path: `broadcast(line)` → `dispatch(client, line)`
+
+## Phase 2: protocol core
+- [ ] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
+- [ ] 11. Replies: `numeric(client, "433", "nick :...")` → `:ircserv 433 <nick|*> ...\r\n`; `userPrefix(client)` → `nick!user@host`
+- [ ] 12. Dispatch table `std::map<std::string, Handler>`; unknown command → 421 (451 if not registered)
+
+## Phase 3: registration
+- [ ] 13. `CAP LS` → `CAP * LS :`; ignore `CAP END`
+- [ ] 14. PASS: 461, 462; wrong password → 464 + ERROR + dead
+- [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers
+- [ ] 16. `USER <user> 0 * :realname`: 461, 462
+- [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD)
+- [ ] 18. `PING <token>` → `PONG ircserv :<token>`; `QUIT [:msg]` → ERROR to the client, QUIT to peers, dead
+- [ ] 19. `MODE <yournick> +i` (irssi) → 221 or ignore (not 421)
+
+Done when: irssi connects with the password and shows no errors; `nc -C` registration works by hand.
+
+## Phase 4: channels and messages
+- [ ] 20. Channel: `name, members set<int>, ops set<int>, invited set<int>, topic, key, limit, inviteOnly, topicRestricted`; `broadcast(clients, msg, excludefd)`
+- [ ] 21. `JOIN #a,#b k1,k2`: 476/403, 475, 473, 471; first member becomes op; JOIN echoed to everyone **including the joiner**; 332 if a topic is set; 353 (`@` before ops) + 366; remove the used invite
+- [ ] 22. `PART #c [:reason]`: 403, 442; PART to everyone including the parting client; delete the channel when empty
+- [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies
+- [ ] 24. Disconnect/QUIT: send QUIT once to each peer (a set across shared channels); remove from channels and invite lists; delete empty channels
+- [ ] 25. Optional: minimal `WHO` (315)
+
+## Phase 5: operator commands
+- [ ] 26. `TOPIC #c [:new]`: view → 331/332; set → 442, 482 if +t and not op; send TOPIC to the members
+- [ ] 27. `INVITE nick #c`: 461, 401, 403, 442, 482, 443; add to the invite list; 341 to the inviter; INVITE to the target
+- [ ] 28. `KICK #c nick [:reason]`: 461, 403, 442, 482, 441; KICK to everyone including the kicked client, then remove
+- [ ] 29. `MODE #c` → 324 `+itkl [key] [limit]`
+- [ ] 30. `MODE #c +-flags params`: walk the characters tracking the sign; i/t take no param, k on +, o on both (401/441), l a positive number on +; 482, 472, 461; send the changes actually applied as one MODE line
+
+## Phase 6: hardening
+- [ ] 31. nc -C partial data, about 100 clients, clients killed abruptly, slow reader + flood, very long lines, empty lines, commands before registration, duplicate nicks, valgrind
+- [ ] 32. Full irssi flow covering every feature in the subject, plus a second client (nc) in the same channel
+- [ ] 33. Bonus parts only after all of the above passes
