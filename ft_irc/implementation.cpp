@@ -170,6 +170,7 @@ int main(int ac, char *av[])
 
 	std::vector<struct pollfd> pfds; //derived view of clients, rebuilt each loop
 	std::map<int, Client> clients; //per-client state, keyed by fd; the truth
+	int status = 0;
 
 	while (1){
 		// rebuild the poll set from clients; clear() keeps the capacity
@@ -190,7 +191,14 @@ int main(int ac, char *av[])
 			pfds.push_back(p);
 		}
 
-		poll(&pfds[0], pfds.size(), 2500);
+		if (poll(&pfds[0], pfds.size(), 2500) == -1)
+		{
+			if (errno == EINTR)
+				continue;                 // signal handled: poll again
+			std::cerr << "Error: poll failed" << std::endl;
+			status = 1;
+			break;                        // fatal: leave the loop, cleanup runs
+		}
 
 		for (size_t i = 0; i < pfds.size(); i++)
 		{
@@ -251,4 +259,5 @@ int main(int ac, char *av[])
 		it != clients.end(); ++it)
 		close(it->first);
 	close(socketfd);
+	return (status);
 }

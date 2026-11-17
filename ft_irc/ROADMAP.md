@@ -33,8 +33,8 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 - [x] 1. args `<port> <password>`, validated
 - [x] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
 - [x] 3. `accept` checked (on -1, return without registering); `fcntl` checked
-- [ ] 4. `poll` checked: `EINTR` → continue, other error → stop
-- [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable
+- [x] 4. `poll` checked: `EINTR` → continue, other error → stop
+- [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable. Test: server waiting in poll + `kill -INT` → poll returns EINTR → loop ends, exit 0, all fds closed
 - [ ] 6. `extractLine` strips `\r\n` / `\n`; `inbuf` > 512 bytes without newline → drop the client
 
 Done when: the nc -C com/man/d test works, an immediate restart works (no bind failure), Ctrl-C exits cleanly, valgrind clean.

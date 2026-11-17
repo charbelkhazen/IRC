@@ -84,6 +84,19 @@ check "B unaffected, no ghost client" "$D/expB" "$D/outB"
 : > "$D/empty"
 check "rejected client gets nothing" "$D/empty" "$D/outC"
 exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 3 (step 4): fatal poll error stops the server with exit 1 ----------
+start_server
+connect A 7; connect B 8                 # poll watches 3 fds: listener, A, B
+prlimit --pid "$SRV" --nofile=2:2        # fd limit < fds watched -> poll fails (EINVAL)
+sleep 3                                  # longer than poll's 2.5 s timeout
+if kill -0 "$SRV" 2>/dev/null; then st=running; else wait "$SRV"; st="exit $?"; fi
+printf 'exit 1\n' > "$D/expExit"; printf '%s\n' "$st" > "$D/exit"
+check "server exits with 1 on fatal poll error" "$D/expExit" "$D/exit"
+printf '1\n' > "$D/expErr"; grep -c 'Error: poll failed' "$D/server.log" > "$D/err"
+check "server reports the poll error once" "$D/expErr" "$D/err"
+exec 7>&- 8>&-
 
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
