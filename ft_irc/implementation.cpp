@@ -1,5 +1,4 @@
 #include <iostream>
-#include <cstdio>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>
@@ -43,26 +42,45 @@ void debugDump(const char *label, const char *buf, size_t len)
 	std::cout << "\"" << std::endl;
 }
 
-// prints "label: ip:port" for an IPv4 or IPv6 socket address
-void printAddr(const char *label, struct sockaddr *sa)
+// digits only, 1..65535
+bool isValidPort(const std::string &s)
 {
-	char ipstr[INET6_ADDRSTRLEN];
-	void *addr;
-	int port;
-	if (sa->sa_family == AF_INET)
+	if (s.empty() || s.size() > 5) return (false);
+	int p = 0;
+	for (size_t i = 0; i < s.size(); i++)
 	{
-		struct sockaddr_in *ipv4 = (struct sockaddr_in *)sa;
-		addr = &(ipv4->sin_addr);
-		port = ntohs(ipv4->sin_port);
+		if (s[i] < '0' || s[i] > '9') return (false);
+		p = p * 10 + (s[i] - '0');
 	}
-	else
+	return (p >= 1 && p <= 65535);
+}
+
+// returns a bound, listening, non-blocking socket, or -1
+int createListener(const char *port)
+{
+	struct addrinfo hints = addrinfo();   // value-init = zeroed, replaces memset
+	struct addrinfo *res;
+	hints.ai_family = AF_INET;            // v4 only: deterministic, subject allows it
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_flags = AI_PASSIVE;          // NULL host -> bind all interfaces
+	int status = getaddrinfo(NULL, port, &hints, &res);
+	if (status != 0) { std::cerr << gai_strerror(status) << std::endl; return (-1); }
+
+	int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+	int yes = 1;
+	if (fd == -1
+		|| setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) == -1
+		|| bind(fd, res->ai_addr, res->ai_addrlen) == -1
+		|| listen(fd, SOMAXCONN) == -1
+		|| fcntl(fd, F_SETFL, O_NONBLOCK) == -1)
 	{
-		struct sockaddr_in6 *ipv6 = (struct sockaddr_in6 *)sa;
-		addr = &(ipv6->sin6_addr);
-		port = ntohs(ipv6->sin6_port);
+		std::cerr << "Error: cannot set up listening socket" << std::endl;
+		if (fd != -1) close(fd);
+		freeaddrinfo(res);
+		return (-1);
 	}
-	inet_ntop(sa->sa_family, addr, ipstr, sizeof(ipstr));
-	std::cout << label << ": " << ipstr << ":" << port << std::endl;
+	freeaddrinfo(res);
+	return (fd);
 }
 
 // one send of whatever fits; the rest stays queued for the next POLLOUT
@@ -78,7 +96,7 @@ bool flushOutbuf(Client &client, int fd)
 	}
 	if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 		return (true); // no room / interrupted: retry on next POLLOUT
-	perror("send");
+	std::cerr << "Error: send failed" << std::endl;
 	return (false); // EPIPE, ECONNRESET...
 }
 
@@ -137,33 +155,12 @@ void disconnectClient(std::map<int, Client> &clients, int fd)
 
 int main(int ac, char *av[])
 {
-	if (ac != 3) {std::cerr << "Invalid Input"<< std::endl; return (1);}
-	struct addrinfo hints, *res;
-	int status;
-	int socketfd;
+	if (ac != 3 || !isValidPort(av[1]) || !*av[2])
+	{ std::cerr << "Usage: ./ircserv <port> <password>" << std::endl; return (1); }
 
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_UNSPEC;
-	hints.ai_socktype = SOCK_STREAM;
-
-	if ((status = getaddrinfo(av[1], av[2], &hints, &res)) != 0)
-	{ std::cerr << gai_strerror(status) << std::endl; return (1); }
-
-	struct addrinfo *tmp;
-	tmp = res;
-	while (tmp)
-	{
-		printAddr(tmp->ai_family == AF_INET ? "IPv4" : "IPv6", tmp->ai_addr);
-		tmp = tmp->ai_next;
-	}
-
-	socketfd = socket(res->ai_family, res-> ai_socktype, res-> ai_protocol);
-	//need to guard against failure!!
-
-	if (bind(socketfd, res->ai_addr, res-> ai_addrlen) == -1)
-	{ perror("bind"); freeaddrinfo(res); return (1); }
-
-	listen(socketfd, 20);
+	int socketfd = createListener(av[1]);
+	if (socketfd == -1) return (1);
+	std::cout << "Listening on port " << av[1] << std::endl;
 
 	std::vector<struct pollfd> pfds; //derived view of clients, rebuilt each loop
 	std::map<int, Client> clients; //per-client state, keyed by fd; the truth
@@ -222,7 +219,7 @@ int main(int ac, char *av[])
 				else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK
 					&& errno != EINTR))
 				{
-					if (n < 0) perror("recv");
+					if (n < 0) std::cerr << "Error: recv failed" << std::endl;
 					disconnectClient(clients, fd);
 					continue;
 				}
@@ -248,5 +245,4 @@ int main(int ac, char *av[])
 		it != clients.end(); ++it)
 		close(it->first);
 	close(socketfd);
-	freeaddrinfo(res); 
 }

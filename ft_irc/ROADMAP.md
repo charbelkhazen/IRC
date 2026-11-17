@@ -30,8 +30,8 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 - [x] Create `IRC/ft_irc/` from a copy of `implementation.cpp` (+ Makefile, root .gitignore); rename to main.cpp in Phase 1
 
 ## Phase 0: compliance (one file, small diffs)
-- [ ] 1. args `<port> <password>`, validated
-- [ ] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
+- [x] 1. args `<port> <password>`, validated
+- [x] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
 - [ ] 3. `accept` checked (on -1, return without registering); `fcntl` checked
 - [ ] 4. `poll` checked: `EINTR` → continue, other error → stop
 - [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable
