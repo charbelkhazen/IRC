@@ -1,0 +1,21 @@
+>> are we returning false or true or err ? Is it consistent??? (e.g. flushout returns false ...But I recall seing other functions returning true or err - note: sota is 1 usually e.g. int main)
+
+>> integrate code viewer 
+
+>> Claude usage and difficulty level understand your plan (see gpt)
+
+>> build ultimate claude.md
+
+>> Have persistent tests (along the feature tests)
+	nc should be used 3al akid
+
+e.g.
+Implement IRC PING.
+
+Acceptance criteria:
+- three or more nc clients can communicate correctly using the server
+- Message sent by nc client should be received by other connected clients
+- All messages received wehther by client or by server should be coherent
+
+Write automated tests covering these criteria.
+Run all tests and fix failures before finishing.

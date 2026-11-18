@@ -1,0 +1,166 @@
+# **IRC Server — Project Specification**
+
+## **1. Project Information**
+
+- **Program:** `ircserv`
+- **Description:** IRC server implemented in C++98.
+- **Language standard:** C++98.
+- **Executable:** `./ircserv <port> <password>`
+- **Arguments:**
+  - `port`: TCP port on which the server listens for incoming IRC connections.
+  - `password`: Connection password required for IRC clients.
+
+## **2. Submission**
+
+- **Required files:**
+  - `Makefile`
+  - `*.h`, `*.hpp`
+  - `*.cpp`, `*.tpp`, `*.ipp`
+- **Optional files:** Configuration file.
+- **Makefile rules:** `NAME`, `all`, `clean`, `fclean`, `re`.
+- **Libft:** Not authorized.
+
+## **3. Authorized Functions**
+
+- **Language:** C++98.
+- **Sockets and networking:**
+  - `socket`, `close`, `setsockopt`, `getsockname`
+  - `getprotobyname`, `gethostbyname`, `getaddrinfo`, `freeaddrinfo`
+  - `bind`, `connect`, `listen`, `accept`
+  - `htons`, `htonl`, `ntohs`, `ntohl`
+  - `inet_addr`, `inet_ntoa`, `inet_ntop`
+  - `send`, `recv`
+- **Signals:**
+  - `signal`, `sigaction`
+  - `sigemptyset`, `sigfillset`, `sigaddset`, `sigdelset`, `sigismember`
+- **File descriptors and I/O:**
+  - `lseek`, `fstat`, `fcntl`
+  - `poll` (or equivalent).
+
+## **4. Architecture and Networking**
+
+### **4.1 Server Scope**
+
+- Implement an IRC server.
+- Do not implement an IRC client.
+- Do not implement server-to-server communication.
+
+### **4.2 TCP/IP**
+
+- Use TCP/IP (IPv4 or IPv6).
+- Support multiple simultaneous clients without hanging.
+
+### **4.3 I/O Multiplexing**
+
+- Forking is prohibited.
+- All I/O operations must be non-blocking.
+- Use only one `poll()` (or equivalent) for all I/O operations:
+  - Listening for connections.
+  - Reading.
+  - Writing.
+  - Other I/O operations.
+- Allowed alternatives to `poll()`:
+  - `select()`
+  - `kqueue()`
+  - `epoll()`
+  - Other equivalents.
+- Every `read`/`recv` and `write`/`send` operation must be handled through `poll()` or equivalent.
+  - Performing these operations without multiplexing, even on non-blocking file descriptors, results in a grade of 0.
+
+### **4.4 Data Reception**
+
+- Handle partial data reception.
+- Handle low-bandwidth connections.
+- Accumulate received data until a complete command is reconstructed.
+- Process commands only after reconstruction.
+
+## **5. IRC Client Compatibility**
+
+- Choose an existing IRC client as the reference client.
+- The reference client will be used during evaluation.
+- The reference client must connect without errors.
+- Using the reference client with the server must behave similarly to using it with an official IRC server, within the required feature set.
+
+## **6. Mandatory IRC Features**
+
+### **6.1 Authentication and Identity**
+
+- Connection password authentication.
+- Set nickname.
+- Set username.
+
+### **6.2 Channels**
+
+- Join channels.
+- Send messages to channels.
+- Forward each channel message to every other client in the channel.
+
+### **6.3 Private Messaging**
+
+- Send private messages.
+- Receive private messages.
+
+### **6.4 User Privileges**
+
+- Support regular users.
+- Support channel operators.
+
+### **6.5 Channel Operator Commands**
+
+| Command  | Required functionality            |
+| -------- | --------------------------------- |
+| `KICK`   | Eject a client from a channel.    |
+| `INVITE` | Invite a client to a channel.     |
+| `TOPIC`  | View or change a channel's topic. |
+| `MODE`   | Manage channel modes.             |
+
+### **6.6 Channel Modes**
+
+| Mode | Required functionality                      |
+| ---- | ------------------------------------------- |
+| `i`  | Enable/disable invite-only mode.            |
+| `t`  | Enable/disable operator-only topic changes. |
+| `k`  | Set/remove a channel key (password).        |
+| `o`  | Grant/revoke channel operator privileges.   |
+| `l`  | Set/remove a channel user limit.            |
+
+## **7. Testing and Robustness**
+
+- Verify all possible errors and issues, including:
+  - Partial data reception.
+  - Low bandwidth.
+- Verify correct reconstruction of fragmented commands.
+
+### **7.1 Fragmented Command Test**
+
+Connect using:
+
+```
+nc -C 127.0.0.1 6667
+```
+
+Send a command in three fragments using `Ctrl+D`:
+
+1. `com`
+2. `man`
+3. `d\n`
+
+- The server must aggregate the fragments into `command\n`.
+- The command must be processed only after the complete line is received.
+
+## **8. Code Quality**
+
+\- Write clean code.
+
+## **9. Bonus Features**
+
+- File transfer.
+- Bot.
+
+### **Bonus Evaluation Conditions**
+
+- Bonus features are evaluated only if the mandatory part is perfect.
+- Perfect means:
+  - All mandatory requirements are implemented.
+  - All mandatory functionality works without malfunctioning.
+- Failure to satisfy any mandatory requirement disqualifies bonus evaluation.

@@ -1,0 +1,68 @@
+- each process can have up to a certain number of fds
+  if you reach limit in server ps, then you start getting error on accept() syscall
+
+
+- Template for defining my prompts
+
+Implement ...
+
+Acceptance criteria:
+- ...
+- ...
+...
+
+Write automated tests covering these criteria.
+Run all tests and fix failures before finishing
+
+
+
+- Atomicity and Volatility in signal handling
+
+volatile prevents certain compiler optimizations
+
+Consider:
+
+int running = 1;
+
+while (running)
+{
+    // Do nothing
+}
+
+The compiler might optimize this into:
+
+if (running)
+    while (true) {}
+
+Now consider:
+
+volatile int running = 1;
+
+while (running)
+{
+    // Do nothing
+}
+
+volatile forces the compiler to actually read running on every iteration
+
+sig_atomic_t prevents interrupted accesses
+
+Imagine a hypothetical machine where a 64-bit integer requires two 32-bit operations.
+
+volatile long long counter = 0;
+
+Suppose the main program updates:
+counter = 0x0000000100000000LL;
+
+The update might happen in two steps:
+
+Main program:
+1. Write lower 32 bits
+2. Write upper 32 bits
+
+If a signal arrives between these writes, its handler could read a partially updated counter
+
+Atomicity prevents this.
+
+- extern keyword
+extern int shared_score; means Declared here, defined elsewhere
