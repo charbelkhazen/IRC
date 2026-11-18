@@ -40,18 +40,19 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 Done when: the nc -C com/man/d test works, an immediate restart works (no bind failure), Ctrl-C exits cleanly, valgrind clean.
 
 ## Phase 1: structure (pure move first, no behavior change)
+Files are created only when a step needs them (no empty shells):
 ```
-main.cpp            args, signals, Server s(port, pass); s.run();
-Server.hpp/.cpp     listenfd, password, clients map, channels map, poll loop,
-                    acceptClient, handleRead, handleWrite, sweep, sendTo, findByNick
-Client.hpp/.cpp     fd, nick, user, realname, host, inbuf, outbuf, passOk, registered, dead
-Channel.hpp/.cpp    (empty shell for now)
-Message.hpp/.cpp    parser (Phase 2)
-Commands.cpp        one handler per command
-Replies.hpp         numeric reply formatting
-Makefile
+main.cpp            args, signals, Server s(port, pass); s.run();          (step 7)
+Client.hpp          struct Client                                          (step 7)
+Server.hpp/.cpp     class Server: listenfd, password, clients, poll loop,  (step 7)
+                    acceptClient, disconnectClient, broadcast; ctor throws, dtor closes all fds
+Message.hpp/.cpp    parser                                                 (step 10)
+Replies.hpp         numeric reply formatting                               (step 11)
+Commands.cpp        one handler per command                                (step 12)
+Channel.hpp/.cpp    channel state                                          (step 20)
+Makefile            + -MMD -MP header dependencies                         (step 7)
 ```
-- [ ] 7. Pure move commit, behavior unchanged
+- [x] 7. Pure move commit, behavior unchanged
 - [ ] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
 - [ ] 9. Read path: `broadcast(line)` → `dispatch(client, line)`
 

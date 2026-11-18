@@ -1,3 +1,5 @@
+#include "Server.hpp"
+
 #include <iostream>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -7,33 +9,17 @@
 #include <unistd.h>
 #include <cerrno>
 #include <poll.h>
-#include <string>
-#include <map>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
 #include <fcntl.h>
-#include <csignal>
 
 #define BUFF_SIZE 1024
 #define DEBUG 1
 #define MAX_LINE 510   // 512 incl. \r\n
 
-// set by SIGINT/SIGQUIT; the main loop checks it so the cleanup runs
-volatile sig_atomic_t g_stop = 0;
-void onSignal(int) { g_stop = 1; }
-
-// per-client state; inbuf carries the partial line across recvs,
-// outbuf holds bytes queued for this client but not yet accepted by the kernel
-struct Client
-{
-	std::string nickname;
-	std::string inbuf;
-	std::string outbuf;
-	// later: channels...
-};
-
 // prints a byte range with CR and LF escaped so chunk boundaries stay visible
-void debugDump(const char *label, const char *buf, size_t len)
+static void debugDump(const char *label, const char *buf, size_t len)
 {
 	if (!DEBUG) return;
 	std::cout << label << " [" << len << "] \"";
@@ -46,21 +32,9 @@ void debugDump(const char *label, const char *buf, size_t len)
 	std::cout << "\"" << std::endl;
 }
 
-// digits only, 1..65535
-bool isValidPort(const std::string &s)
-{
-	if (s.empty() || s.size() > 5) return (false);
-	int p = 0;
-	for (size_t i = 0; i < s.size(); i++)
-	{
-		if (s[i] < '0' || s[i] > '9') return (false);
-		p = p * 10 + (s[i] - '0');
-	}
-	return (p >= 1 && p <= 65535);
-}
-
-// returns a bound, listening, non-blocking socket, or -1
-int createListener(const char *port)
+// sets up a bound, listening, non-blocking socket; throws if any step fails
+Server::Server(const char *port, const std::string &password)
+	: _listenfd(-1), _password(password)
 {
 	struct addrinfo hints = addrinfo();   // value-init = zeroed, replaces memset
 	struct addrinfo *res;
@@ -68,7 +42,7 @@ int createListener(const char *port)
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;          // NULL host -> bind all interfaces
 	int status = getaddrinfo(NULL, port, &hints, &res);
-	if (status != 0) { std::cerr << gai_strerror(status) << std::endl; return (-1); }
+	if (status != 0) throw std::runtime_error(gai_strerror(status));
 
 	int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
 	int yes = 1;
@@ -78,18 +52,27 @@ int createListener(const char *port)
 		|| listen(fd, SOMAXCONN) == -1
 		|| fcntl(fd, F_SETFL, O_NONBLOCK) == -1)
 	{
-		std::cerr << "Error: cannot set up listening socket" << std::endl;
 		if (fd != -1) close(fd);
 		freeaddrinfo(res);
-		return (-1);
+		throw std::runtime_error("Error: cannot set up listening socket");
 	}
 	freeaddrinfo(res);
-	return (fd);
+	_listenfd = fd;
+	std::cout << "Listening on port " << port << std::endl;
+}
+
+// closes every client fd, then the listener
+Server::~Server()
+{
+	for (std::map<int, Client>::iterator it = _clients.begin();
+		it != _clients.end(); ++it)
+		close(it->first);
+	close(_listenfd);
 }
 
 // one send of whatever fits; the rest stays queued for the next POLLOUT
 // returns false if the connection is dead
-bool flushOutbuf(Client &client, int fd)
+static bool flushOutbuf(Client &client, int fd)
 {
 	ssize_t n = send(fd, client.outbuf.c_str(), client.outbuf.size(),
 		MSG_NOSIGNAL);
@@ -105,31 +88,30 @@ bool flushOutbuf(Client &client, int fd)
 }
 
 // queues one IRC line for c; the terminator is added here and only here
-void queueLine(Client &c, const std::string &line)
+static void queueLine(Client &c, const std::string &line)
 {
 	c.outbuf += line + "\r\n";
 }
 
 // queues a line (without terminator) for every client except senderfd;
 // senderfd = -1 excludes none
-void broadcast(std::map<int, Client> &clients, int senderfd,
-	const std::string &line)
+void Server::broadcast(int senderfd, const std::string &line)
 {
-	for (std::map<int, Client>::iterator it = clients.begin();
-		it != clients.end(); ++it)
+	for (std::map<int, Client>::iterator it = _clients.begin();
+		it != _clients.end(); ++it)
 	{
 		if (it->first == senderfd) continue;
 		queueLine(it->second, line);
 	}
 }
 
-// accepts a pending connection on socketfd and registers its per-client state;
-// pfds is derived from clients, so it is not touched here
-void acceptClient(int socketfd, std::map<int, Client> &clients)
+// accepts a pending connection on the listener and registers its per-client state;
+// pfds is derived from _clients, so it is not touched here
+void Server::acceptClient()
 {
 	struct sockaddr_in clientaddr;
 	socklen_t len = sizeof(clientaddr);
-	int clientfd = accept(socketfd, (struct sockaddr *)&clientaddr, &len);
+	int clientfd = accept(_listenfd, (struct sockaddr *)&clientaddr, &len);
 	if (clientfd == -1)
 		return;                                   // nothing pending / no fd left: register nothing
 	if (fcntl(clientfd, F_SETFL, O_NONBLOCK) == -1)
@@ -140,16 +122,16 @@ void acceptClient(int socketfd, std::map<int, Client> &clients)
 
 	std::ostringstream oss;
 	oss << "Client" << clientfd;
-	Client &client = clients[clientfd];
+	Client &client = _clients[clientfd];
 	client.nickname = oss.str();
 
-	queueLine(client, "Welcome, " + client.nickname);              // reply to the joiner
-	broadcast(clients, clientfd, client.nickname + " has joined"); // notify the others
+	queueLine(client, "Welcome, " + client.nickname);    // reply to the joiner
+	broadcast(clientfd, client.nickname + " has joined"); // notify the others
 }
 
 // pops the first complete line out of inbuf into line, without its \r\n or \n
 // and cut to MAX_LINE; false if none yet
-bool extractLine(std::string &inbuf, std::string &line)
+static bool extractLine(std::string &inbuf, std::string &line)
 {
 	std::string::size_type pos = inbuf.find('\n');
 	if (pos == std::string::npos)
@@ -163,46 +145,35 @@ bool extractLine(std::string &inbuf, std::string &line)
 	return (true);
 }
 
-// announces the departure, then drops the client from clients and closes its fd
-void disconnectClient(std::map<int, Client> &clients, int fd)
+// announces the departure, then drops the client from _clients and closes its fd
+void Server::disconnectClient(int fd)
 {
-	std::map<int, Client>::iterator it = clients.find(fd);
-	if (it == clients.end())
+	std::map<int, Client>::iterator it = _clients.find(fd);
+	if (it == _clients.end())
 		return;
 
-	broadcast(clients, fd, it->second.nickname + " has left");
-	clients.erase(it);
+	broadcast(fd, it->second.nickname + " has left");
+	_clients.erase(it);
 	close(fd);
 }
 
-int main(int ac, char *av[])
+int Server::run()
 {
-	if (ac != 3 || !isValidPort(av[1]) || !*av[2])
-	{ std::cerr << "Usage: ./ircserv <port> <password>" << std::endl; return (1); }
-
-	signal(SIGINT, onSignal);    // Ctrl-C
-	signal(SIGQUIT, onSignal);   // Ctrl-backslash
-
-	int socketfd = createListener(av[1]);
-	if (socketfd == -1) return (1);
-	std::cout << "Listening on port " << av[1] << std::endl;
-
-	std::vector<struct pollfd> pfds; //derived view of clients, rebuilt each loop
-	std::map<int, Client> clients; //per-client state, keyed by fd; the truth
+	std::vector<struct pollfd> pfds; //derived view of _clients, rebuilt each loop
 	int status = 0;
 
 	while (!g_stop){
-		// rebuild the poll set from clients; clear() keeps the capacity
+		// rebuild the poll set from _clients; clear() keeps the capacity
 		pfds.clear();
 
 		struct pollfd p;
 		p.revents = 0;
-		p.fd = socketfd;
+		p.fd = _listenfd;
 		p.events = POLLIN;
 		pfds.push_back(p);
 
-		for (std::map<int, Client>::iterator it = clients.begin();
-			it != clients.end(); ++it)
+		for (std::map<int, Client>::iterator it = _clients.begin();
+			it != _clients.end(); ++it)
 		{
 			p.fd = it->first;
 			// POLLOUT only when something is queued, otherwise poll never sleeps
@@ -216,7 +187,7 @@ int main(int ac, char *av[])
 				continue;                 // signal handled: poll again
 			std::cerr << "Error: poll failed" << std::endl;
 			status = 1;
-			break;                        // fatal: leave the loop, cleanup runs
+			break;                        // fatal: leave the loop, ~Server cleans up
 		}
 
 		for (size_t i = 0; i < pfds.size(); i++)
@@ -224,14 +195,14 @@ int main(int ac, char *av[])
 			if (!pfds[i].revents) continue;
 			int fd = pfds[i].fd;
 
-			if (fd == socketfd)
+			if (fd == _listenfd)
 			{
-				acceptClient(socketfd, clients);
+				acceptClient();
 				continue;
 			}
 
-			std::map<int, Client>::iterator it = clients.find(fd);
-			if (it == clients.end()) continue; //already dropped this round
+			std::map<int, Client>::iterator it = _clients.find(fd);
+			if (it == _clients.end()) continue; //already dropped this round
 
 			if (pfds[i].revents & POLLIN)
 			{
@@ -246,7 +217,7 @@ int main(int ac, char *av[])
 					while (extractLine(it->second.inbuf, line))
 					{
 						debugDump("LINE", line.c_str(), line.size());
-						broadcast(clients, fd, line);
+						broadcast(fd, line);
 					}
 					if (it->second.inbuf.size() > MAX_LINE)
 						it->second.inbuf.resize(MAX_LINE); // no \n yet: drop the excess, memory stays bounded
@@ -255,14 +226,14 @@ int main(int ac, char *av[])
 					&& errno != EINTR))
 				{
 					if (n < 0) std::cerr << "Error: recv failed" << std::endl;
-					disconnectClient(clients, fd);
+					disconnectClient(fd);
 					continue;
 				}
 				// else: spurious wakeup, nothing to read; fall through to POLLOUT
 			}
 			else if (pfds[i].revents & (POLLHUP | POLLERR))
 			{
-				disconnectClient(clients, fd); // dead without readable data
+				disconnectClient(fd); // dead without readable data
 				continue;
 			}
 
@@ -270,15 +241,11 @@ int main(int ac, char *av[])
 			{
 				if (!flushOutbuf(it->second, fd))
 				{
-					disconnectClient(clients, fd);
+					disconnectClient(fd);
 					continue;
 				}
 			}
 		}
 	}
-	for (std::map<int, Client>::iterator it = clients.begin();
-		it != clients.end(); ++it)
-		close(it->first);
-	close(socketfd);
 	return (status);
 }
