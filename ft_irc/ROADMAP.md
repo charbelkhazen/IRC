@@ -7,23 +7,23 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 
 | Requirement | Status | Action |
 |---|---|---|
-| Binary `ircserv`, Makefile `NAME all clean fclean re` | ✗ (`a.out`) | New Makefile, `-Wall -Wextra -Werror -std=c++98` |
+| Binary `ircserv`, Makefile `NAME all clean fclean re` | ✓ | Makefile with `-Wall -Wextra -Werror -std=c++98` |
 | C++98 | ✓ | keep `-pedantic` |
-| Only the allowed functions | ⚠ `memset`, `perror` not in the list | `addrinfo hints = addrinfo();`, errors via `std::cerr` |
-| `./ircserv <port> <password>` | ✗ (currently host, port) | check arg count, port number 1–65535, password not empty |
+| Only the allowed functions | ✓ | `memset` → `addrinfo hints = addrinfo();`, `perror` → `std::cerr` |
+| `./ircserv <port> <password>` | ✓ | arg count, port 1–65535, password not empty (step 1) |
 | No fork | ✓ | — |
-| All I/O non-blocking | ⚠ clients ✓, listener ✗ | `fcntl(listenfd, F_SETFL, O_NONBLOCK)` |
+| All I/O non-blocking | ✓ | clients and listener `O_NONBLOCK`, both checked (steps 2–3) |
 | One poll(); recv/send/accept only after poll | ✓ | never call `send` outside `flushOutbuf` |
-| Several clients, no hang | ✓ outbuf + POLLOUT | unchecked `accept` (-1) puts `clients[-1]` in the map → fix |
-| TCP v4/v6 | ✓ | `getaddrinfo(NULL, port)` with `AI_PASSIVE` |
-| Partial data (`com^Dman^Dd`) | ✓ framing | strip `\r`; cap `inbuf` at 512 bytes |
+| Several clients, no hang | ✓ outbuf + POLLOUT | `accept` checked (step 3); out-of-fds spin → step 32 |
+| TCP v4/v6 | ✓ (v4) | `getaddrinfo(NULL, port)` with `AI_PASSIVE` |
+| Partial data (`com^Dman^Dd`) | ✓ framing | `\r\n` stripped, lines truncated at 510 bytes (step 6) |
 | Low bandwidth | ✓ outbuf | optional outbuf cap ("SendQ exceeded") |
 | Reference client | ✗ | **irssi** |
 | Auth / nickname / username | ✗ | Phase 3 |
 | Join, private messages, forward channel messages to the other members | ✗ (currently broadcasts to everyone) | Phase 4 |
 | Operators vs regular users; KICK INVITE TOPIC MODE itkol | ✗ | Phase 5 |
 | Clean code | ✗ (one file) | Phase 1 |
-| Not in the subject but needed | ✗ | no exit path (cleanup unreachable), poll/socket/listen unchecked, no SO_REUSEADDR, no SIGPIPE ignore (MSG_NOSIGNAL is Linux-only) |
+| Not in the subject but needed | ✓ | clean exit on SIGINT/SIGQUIT, poll/socket/listen checked, SO_REUSEADDR (steps 2, 4, 5) |
 
 ## Step 0: protect the pet project
 - [x] Commit the current #4 work
@@ -34,8 +34,8 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 - [x] 2. `getaddrinfo(NULL, port, AI_PASSIVE)` → socket (checked) → `setsockopt(SO_REUSEADDR)` → bind → listen (checked) → `fcntl(O_NONBLOCK)`
 - [x] 3. `accept` checked (on -1, return without registering); `fcntl` checked
 - [x] 4. `poll` checked: `EINTR` → continue, other error → stop
-- [ ] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT, `signal(SIGPIPE, SIG_IGN)`, `while (!g_stop)` so cleanup is reachable. Test: server waiting in poll + `kill -INT` → poll returns EINTR → loop ends, exit 0, all fds closed
-- [ ] 6. `extractLine` strips `\r\n` / `\n`; `inbuf` > 512 bytes without newline → drop the client
+- [x] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT (no SIGPIPE ignore: eval on Linux, `MSG_NOSIGNAL` covers it), `while (!g_stop)` so cleanup is reachable. Test: server waiting in poll + `kill -INT` → poll returns EINTR → loop ends, exit 0, all fds closed
+- [x] 6. `extractLine` strips `\r\n` / `\n`; lines cut at 510 bytes (complete line in `extractLine`, pending `inbuf` after the loop), never a disconnect; `queueLine` adds `\r\n` to every outgoing line, in one place
 
 Done when: the nc -C com/man/d test works, an immediate restart works (no bind failure), Ctrl-C exits cleanly, valgrind clean.
 

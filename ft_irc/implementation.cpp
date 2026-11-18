@@ -2,8 +2,6 @@
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netdb.h>
-#include <string.h>
-#include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -14,9 +12,15 @@
 #include <sstream>
 #include <vector>
 #include <fcntl.h>
+#include <csignal>
 
 #define BUFF_SIZE 1024
 #define DEBUG 1
+#define MAX_LINE 510   // 512 incl. \r\n
+
+// set by SIGINT/SIGQUIT; the main loop checks it so the cleanup runs
+volatile sig_atomic_t g_stop = 0;
+void onSignal(int) { g_stop = 1; }
 
 // per-client state; inbuf carries the partial line across recvs,
 // outbuf holds bytes queued for this client but not yet accepted by the kernel
@@ -100,7 +104,14 @@ bool flushOutbuf(Client &client, int fd)
 	return (false); // EPIPE, ECONNRESET...
 }
 
-// queues a line for every client except senderfd; senderfd = -1 excludes none
+// queues one IRC line for c; the terminator is added here and only here
+void queueLine(Client &c, const std::string &line)
+{
+	c.outbuf += line + "\r\n";
+}
+
+// queues a line (without terminator) for every client except senderfd;
+// senderfd = -1 excludes none
 void broadcast(std::map<int, Client> &clients, int senderfd,
 	const std::string &line)
 {
@@ -108,7 +119,7 @@ void broadcast(std::map<int, Client> &clients, int senderfd,
 		it != clients.end(); ++it)
 	{
 		if (it->first == senderfd) continue;
-		it->second.outbuf += line;
+		queueLine(it->second, line);
 	}
 }
 
@@ -132,18 +143,23 @@ void acceptClient(int socketfd, std::map<int, Client> &clients)
 	Client &client = clients[clientfd];
 	client.nickname = oss.str();
 
-	client.outbuf += "Welcome, " + client.nickname + "\n";           // reply to the joiner
-	broadcast(clients, clientfd, client.nickname + " has joined\n"); // notify the others
+	queueLine(client, "Welcome, " + client.nickname);              // reply to the joiner
+	broadcast(clients, clientfd, client.nickname + " has joined"); // notify the others
 }
 
-// pops the first complete line out of inbuf into line; false if none yet
+// pops the first complete line out of inbuf into line, without its \r\n or \n
+// and cut to MAX_LINE; false if none yet
 bool extractLine(std::string &inbuf, std::string &line)
 {
 	std::string::size_type pos = inbuf.find('\n');
 	if (pos == std::string::npos)
 		return (false);
-	line = inbuf.substr(0, pos + 1);
+	line = inbuf.substr(0, pos);                  // without \n
 	inbuf.erase(0, pos + 1);
+	if (!line.empty() && line[line.size() - 1] == '\r')
+		line.erase(line.size() - 1);              // without \r
+	if (line.size() > MAX_LINE)
+		line.resize(MAX_LINE);                    // complete line too long: keep the first 510 bytes
 	return (true);
 }
 
@@ -154,7 +170,7 @@ void disconnectClient(std::map<int, Client> &clients, int fd)
 	if (it == clients.end())
 		return;
 
-	broadcast(clients, fd, it->second.nickname + " has left\n");
+	broadcast(clients, fd, it->second.nickname + " has left");
 	clients.erase(it);
 	close(fd);
 }
@@ -164,6 +180,9 @@ int main(int ac, char *av[])
 	if (ac != 3 || !isValidPort(av[1]) || !*av[2])
 	{ std::cerr << "Usage: ./ircserv <port> <password>" << std::endl; return (1); }
 
+	signal(SIGINT, onSignal);    // Ctrl-C
+	signal(SIGQUIT, onSignal);   // Ctrl-backslash
+
 	int socketfd = createListener(av[1]);
 	if (socketfd == -1) return (1);
 	std::cout << "Listening on port " << av[1] << std::endl;
@@ -172,7 +191,7 @@ int main(int ac, char *av[])
 	std::map<int, Client> clients; //per-client state, keyed by fd; the truth
 	int status = 0;
 
-	while (1){
+	while (!g_stop){
 		// rebuild the poll set from clients; clear() keeps the capacity
 		pfds.clear();
 
@@ -229,6 +248,8 @@ int main(int ac, char *av[])
 						debugDump("LINE", line.c_str(), line.size());
 						broadcast(clients, fd, line);
 					}
+					if (it->second.inbuf.size() > MAX_LINE)
+						it->second.inbuf.resize(MAX_LINE); // no \n yet: drop the excess, memory stays bounded
 				}
 				else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK
 					&& errno != EINTR))

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Multi-client nc tests for ircserv (run from ft_irc/: bash tests/chat_test.sh)
 # Each nc client reads its input from a fifo and writes what it receives to a file.
-# \r is stripped before comparing (the server forwards lines as received until step 6).
+# Client output is compared exactly: every line the server sends ends with \r\n.
 
 PORT=${PORT:-6699}
 BIN=./ircserv
@@ -14,7 +14,7 @@ trap cleanup EXIT
 
 check() # name expected_file actual_file
 {
-	if diff <(tr -d '\r' < "$2") <(tr -d '\r' < "$3") > "$D/diff"; then
+	if diff "$2" "$3" > "$D/diff"; then
 		echo "PASS $1"; PASS=$((PASS + 1))
 	else
 		echo "FAIL $1"; cat "$D/diff"; FAIL=$((FAIL + 1))
@@ -28,17 +28,21 @@ start_server() # [ulimit -n]
 	sleep 0.3
 }
 
-# connect <name> <fd>: nc reads from fifo $D/in<name>, output in $D/out<name>
+# connect <name> <fd> [plain]: nc reads from fifo $D/in<name>, output in $D/out<name>
+# default nc -C (sends \r\n); "plain" sends bare \n
 connect()
 {
+	local crlf=-C; [ "$3" = plain ] && crlf=
 	mkfifo "$D/in$1"
-	nc -C 127.0.0.1 "$PORT" < "$D/in$1" > "$D/out$1" &
+	nc $crlf 127.0.0.1 "$PORT" < "$D/in$1" > "$D/out$1" &
 	eval "PID_$1=$!"; PIDS+=("$!")
 	eval "exec $2>\"$D/in$1\""
 	sleep 0.3
 }
 
 say() { printf '%s' "$2" >&"$1"; sleep 0.3; }   # say <fd> <bytes>
+rep() { printf "%0${2}d" 0 | tr 0 "$1"; }         # rep <char> <count>
+lines() { printf '%s\r\n' "$@"; }                 # expected client output
 
 [ -x "$BIN" ] || { echo "build first: make"; exit 1; }
 
@@ -51,17 +55,17 @@ say 9 'com'; say 9 'man'; say 9 $'d\n'          # subject partial-data test
 kill "$PID_C"; sleep 0.3                          # C disconnects
 say 7 $'after C left\n'
 
-printf '%s\n' 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
+lines 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
 	'hello from B' 'command' 'Client6 has left' > "$D/expA"
-printf '%s\n' 'Welcome, Client5' 'Client6 has joined' \
+lines 'Welcome, Client5' 'Client6 has joined' \
 	'hello from A' 'command' 'Client6 has left' 'after C left' > "$D/expB"
-printf '%s\n' 'Welcome, Client6' 'hello from A' 'hello from B' > "$D/expC"
+lines 'Welcome, Client6' 'hello from A' 'hello from B' > "$D/expC"
 check "A receives B, C and notifications" "$D/expA" "$D/outA"
 check "B receives A, C and notifications" "$D/expB" "$D/outB"
 check "C receives A, B (partial line rebuilt)" "$D/expC" "$D/outC"
 
-# server side: lines reassembled exactly as sent, in order
-printf '%s\n' 'hello from A\r\n' 'hello from B\r\n' 'command\r\n' 'after C left\r\n' > "$D/expS"
+# server side: lines reassembled exactly as sent, in order, \r\n stripped
+printf '%s\n' 'hello from A' 'hello from B' 'command' 'after C left' > "$D/expS"
 sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" > "$D/lines"
 check "server reassembles every line" "$D/expS" "$D/lines"
 
@@ -77,8 +81,8 @@ say 8 $'hi A\n'
 kill -0 "$SRV" 2>/dev/null && alive=yes || alive=no
 printf 'yes\n' > "$D/expAlive"; printf '%s\n' "$alive" > "$D/alive"
 check "server survives failed accept" "$D/expAlive" "$D/alive"
-printf '%s\n' 'Welcome, Client4' 'Client5 has joined' 'hi A' > "$D/expA"
-printf '%s\n' 'Welcome, Client5' 'hi B' > "$D/expB"
+lines 'Welcome, Client4' 'Client5 has joined' 'hi A' > "$D/expA"
+lines 'Welcome, Client5' 'hi B' > "$D/expB"
 check "A unaffected, no ghost client" "$D/expA" "$D/outA"
 check "B unaffected, no ghost client" "$D/expB" "$D/outB"
 : > "$D/empty"
@@ -97,6 +101,56 @@ check "server exits with 1 on fatal poll error" "$D/expExit" "$D/exit"
 printf '1\n' > "$D/expErr"; grep -c 'Error: poll failed' "$D/server.log" > "$D/err"
 check "server reports the poll error once" "$D/expErr" "$D/err"
 exec 7>&- 8>&-
+kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 4 (step 5): SIGINT / SIGQUIT stop the server cleanly ----------
+# valgrind --track-fds lists the fds still open at exit: only 0,1,2 means cleanup ran
+for SIG in INT QUIT; do
+	valgrind --track-fds=yes --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
+	SRV=$!; PIDS+=("$SRV"); sleep 1.5
+	connect A 7; connect B 8
+	kill -"$SIG" "$SRV"; sleep 1        # server is waiting in poll -> EINTR
+	if kill -0 "$SRV" 2>/dev/null; then st=running; else wait "$SRV"; st="exit $?"; fi
+	printf 'exit 0\n' > "$D/expExit"; printf '%s\n' "$st" > "$D/exit"
+	check "SIG$SIG: server exits with 0" "$D/expExit" "$D/exit"
+	# (valgrind's own log file shows up as an extra fd, so count sockets only)
+	{ grep -q 'FILE DESCRIPTORS' "$D/vg.log" && echo 'fd report: yes' || echo 'fd report: no'
+	  echo "open sockets: $(grep -c 'Open AF_INET socket' "$D/vg.log")"
+	  grep -o 'in use at exit: .*' "$D/vg.log"; } > "$D/fd"
+	printf 'fd report: yes\nopen sockets: 0\nin use at exit: 0 bytes in 0 blocks\n' > "$D/expFd"
+	check "SIG$SIG: every socket closed, no heap left at exit" "$D/expFd" "$D/fd"
+	exec 7>&- 8>&-
+	kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+done
+
+# ---------- test 5 (step 6): line endings and overlong lines ----------
+start_server
+connect A 7; connect B 8 plain                   # B sends bare \n
+say 8 $'bare newline from B\n'
+say 7 "$(rep X 1000)"; say 7 "$(rep X 1000)"     # partial line > 510: inbuf capped
+say 7 $'\n'
+say 7 "$(rep Z 800)"$'\n'                         # complete line > 510 in one recv
+say 7 $'hi\n'
+say 8 $'still there\n'                            # A stayed connected
+lines 'Welcome, Client4' 'Client5 has joined' 'bare newline from B' 'still there' > "$D/expA"
+lines 'Welcome, Client5' "$(rep X 510)" "$(rep Z 510)" 'hi' > "$D/expB"
+check "bare \n understood, forwarded with \r\n" "$D/expA" "$D/outA"
+check "overlong lines cut at 510, sender stays connected" "$D/expB" "$D/outB"
+exec 7>&- 8>&-
+kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 6 (step 2): immediate restart while a client was connected ----------
+# the old connection lingers (FIN-WAIT/TIME_WAIT); SO_REUSEADDR lets bind succeed anyway
+start_server
+connect A 7
+kill -INT "$SRV"; wait "$SRV" 2>/dev/null
+start_server
+kill -0 "$SRV" 2>/dev/null && st=running || st=dead
+{ echo "$st"; head -1 "$D/server.log"; } > "$D/restart"
+printf 'running\nListening on port %s\n' "$PORT" > "$D/expRestart"
+check "immediate restart: port reusable" "$D/expRestart" "$D/restart"
+exec 7>&-
+kill "$SRV" "$PID_A" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
