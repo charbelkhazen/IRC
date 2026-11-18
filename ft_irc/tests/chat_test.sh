@@ -152,5 +152,24 @@ check "immediate restart: port reusable" "$D/expRestart" "$D/restart"
 exec 7>&-
 kill "$SRV" "$PID_A" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 7 (step 8): clients removed after the round, no invalid memory access ----------
+# a client is marked dead mid-round and removed by sweep(); valgrind must report 0 errors
+valgrind --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
+SRV=$!; PIDS+=("$SRV"); sleep 1.5
+connect A 7
+printf 'last words\n' | timeout 5 nc -C -N 127.0.0.1 "$PORT" > /dev/null   # a line and the close together
+sleep 0.5
+connect C 9; kill "$PID_C"; sleep 0.5                                        # abrupt close; reuses fd 6
+kill -INT "$SRV"; wait "$SRV" 2>/dev/null
+# fds shift by one under valgrind (its log file is fd 3): A is Client5
+lines 'Welcome, Client5' 'Client6 has joined' 'last words' 'Client6 has left' \
+	'Client6 has joined' 'Client6 has left' > "$D/expA"
+check "line before close delivered, then 'has left'" "$D/expA" "$D/outA"
+printf 'ERROR SUMMARY: 0 errors\n' > "$D/expVg"
+grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log" > "$D/vg"
+check "disconnects mid-round: no invalid memory access" "$D/expVg" "$D/vg"
+exec 7>&- 9>&-
+kill "$PID_A" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

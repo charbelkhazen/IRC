@@ -25,6 +25,7 @@ private:
 
 	void acceptClient();
 	void disconnectClient(int fd);
+	void sweep();
 	void broadcast(int senderfd, const std::string &line);
 
 	Server(const Server &);            // not copyable: two copies would close the same fds

@@ -145,7 +145,8 @@ static bool extractLine(std::string &inbuf, std::string &line)
 	return (true);
 }
 
-// announces the departure, then drops the client from _clients and closes its fd
+// announces the departure, then drops the client from _clients and closes its fd;
+// called only by sweep(), once nothing points into _clients anymore
 void Server::disconnectClient(int fd)
 {
 	std::map<int, Client>::iterator it = _clients.find(fd);
@@ -155,6 +156,18 @@ void Server::disconnectClient(int fd)
 	broadcast(fd, it->second.nickname + " has left");
 	_clients.erase(it);
 	close(fd);
+}
+
+// removes the clients marked dead this round: "has left", erase, close
+void Server::sweep()
+{
+	std::vector<int> dead;                        // collect first: no erasing while iterating
+	for (std::map<int, Client>::iterator it = _clients.begin();
+		it != _clients.end(); ++it)
+		if (it->second.dead)
+			dead.push_back(it->first);
+	for (size_t i = 0; i < dead.size(); i++)
+		disconnectClient(dead[i]);
 }
 
 int Server::run()
@@ -202,7 +215,7 @@ int Server::run()
 			}
 
 			std::map<int, Client>::iterator it = _clients.find(fd);
-			if (it == _clients.end()) continue; //already dropped this round
+			if (it == _clients.end() || it->second.dead) continue; //marked dead this round
 
 			if (pfds[i].revents & POLLIN)
 			{
@@ -226,14 +239,14 @@ int Server::run()
 					&& errno != EINTR))
 				{
 					if (n < 0) std::cerr << "Error: recv failed" << std::endl;
-					disconnectClient(fd);
+					it->second.dead = true;
 					continue;
 				}
 				// else: spurious wakeup, nothing to read; fall through to POLLOUT
 			}
 			else if (pfds[i].revents & (POLLHUP | POLLERR))
 			{
-				disconnectClient(fd); // dead without readable data
+				it->second.dead = true; // dead without readable data
 				continue;
 			}
 
@@ -241,11 +254,12 @@ int Server::run()
 			{
 				if (!flushOutbuf(it->second, fd))
 				{
-					disconnectClient(fd);
+					it->second.dead = true;
 					continue;
 				}
 			}
 		}
+		sweep();                          // nothing points into _clients anymore
 	}
 	return (status);
 }

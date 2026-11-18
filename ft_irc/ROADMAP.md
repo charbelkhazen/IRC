@@ -53,8 +53,8 @@ Channel.hpp/.cpp    channel state                                          (step
 Makefile            + -MMD -MP header dependencies                         (step 7)
 ```
 - [x] 7. Pure move commit, behavior unchanged
-- [ ] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
-- [ ] 9. Read path: `broadcast(line)` → `dispatch(client, line)`
+- [x] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
+- [ ] 9. Read path: `broadcast(line)` → `dispatch(client, line)`; stop the line loop once the client is dead: `while (!it->second.dead && extractLine(...))`; a client marked dead by `dispatch` (no `continue`) falls through to POLLOUT: decide guard vs flush (final `ERROR`, steps 14/18)
 
 ## Phase 2: protocol core
 - [ ] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
