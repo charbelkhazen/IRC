@@ -171,5 +171,15 @@ check "disconnects mid-round: no invalid memory access" "$D/expVg" "$D/vg"
 exec 7>&- 9>&-
 kill "$PID_A" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 8 (step 10): parser unit test (tests/parser_test.cpp) ----------
+if c++ -Wall -Wextra -Werror -std=c++98 tests/parser_test.cpp Message.cpp -o "$D/parser_test"; then
+	while IFS= read -r l; do
+		echo "$l"
+		case $l in PASS*) PASS=$((PASS + 1));; FAIL*) FAIL=$((FAIL + 1));; esac
+	done < <("$D/parser_test")
+else
+	echo "FAIL parser test does not build"; FAIL=$((FAIL + 1))
+fi
+
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

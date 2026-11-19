@@ -54,12 +54,12 @@ Makefile            + -MMD -MP header dependencies                         (step
 ```
 - [x] 7. Pure move commit, behavior unchanged
 - [x] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
-- [ ] 9. Read path: `broadcast(line)` → `dispatch(client, line)`; stop the line loop once the client is dead: `while (!it->second.dead && extractLine(...))`; a client marked dead by `dispatch` (no `continue`) falls through to POLLOUT: decide guard vs flush (final `ERROR`, steps 14/18)
+- [~] 9. Merged into step 12 (a `dispatch` that only wraps `broadcast` would be code with no job)
 
 ## Phase 2: protocol core
-- [ ] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
+- [x] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
 - [ ] 11. Replies: `numeric(client, "433", "nick :...")` → `:ircserv 433 <nick|*> ...\r\n`; `userPrefix(client)` → `nick!user@host`
-- [ ] 12. Dispatch table `std::map<std::string, Handler>`; unknown command → 421 (451 if not registered)
+- [ ] 12. Dispatch table `std::map<std::string, Handler>`; unknown command → 421 (451 if not registered); read path `broadcast(line)` → `dispatch(fd, line)`; stop the line loop once the client is dead: `while (!it->second.dead && extractLine(...))`; a client marked dead by `dispatch` (no `continue`) falls through to POLLOUT: decide guard vs flush (final `ERROR`, steps 14/18)
 
 ## Phase 3: registration
 - [ ] 13. `CAP LS` → `CAP * LS :`; ignore `CAP END`
