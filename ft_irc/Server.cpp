@@ -70,6 +70,12 @@ Server::~Server()
 	close(_listenfd);
 }
 
+// errors after which the same call can simply be retried on the next poll
+static bool isRetryable(int err)
+{
+	return (err == EAGAIN || err == EWOULDBLOCK || err == EINTR);
+}
+
 // one send of whatever fits; the rest stays queued for the next POLLOUT
 // returns false if the connection is dead
 static bool flushOutbuf(Client &client, int fd)
@@ -81,7 +87,7 @@ static bool flushOutbuf(Client &client, int fd)
 		client.outbuf.erase(0, n);
 		return (true);
 	}
-	if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+	if (n == -1 && isRetryable(errno))
 		return (true); // no room / interrupted: retry on next POLLOUT
 	std::cerr << "Error: send failed" << std::endl;
 	return (false); // EPIPE, ECONNRESET...
@@ -170,96 +176,87 @@ void Server::sweep()
 		disconnectClient(dead[i]);
 }
 
+// rebuilds the poll set from _clients: listener first, POLLOUT only when output is queued
+void Server::buildPollSet(std::vector<struct pollfd> &pfds) const
+{
+	pfds.clear();
+	struct pollfd p;
+	p.revents = 0;
+	p.fd = _listenfd;
+	p.events = POLLIN;
+	pfds.push_back(p);
+	for (std::map<int, Client>::const_iterator it = _clients.begin();
+		it != _clients.end(); ++it)
+	{
+		p.fd = it->first;
+		p.events = POLLIN | (it->second.outbuf.empty() ? 0 : POLLOUT);
+		pfds.push_back(p);
+	}
+}
+
+// one recv; complete lines are handled, a partial one waits in inbuf
+void Server::handleRead(int fd, Client &c)
+{
+	char buf[BUFF_SIZE];
+	ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
+	if (n < 0 && isRetryable(errno))
+		return;                                      // spurious wakeup: nothing to read
+	if (n <= 0)
+	{
+		if (n < 0) std::cerr << "Error: recv failed" << std::endl;
+		c.dead = true;                               // closed by the client, or a real error
+		return;
+	}
+	debugDump("RECV", buf, n);
+	c.inbuf.append(buf, n);
+	std::string line;
+	while (extractLine(c.inbuf, line))
+	{
+		debugDump("LINE", line.c_str(), line.size());
+		broadcast(fd, line);
+	}
+	if (c.inbuf.size() > MAX_LINE)
+		c.inbuf.resize(MAX_LINE);                    // no \n yet: drop the excess, memory stays bounded
+}
+
+// routes one poll result: listener -> accept; client -> read, hang-up or write
+void Server::handleEvent(const struct pollfd &p)
+{
+	if (!p.revents)
+		return;
+	if (p.fd == _listenfd)
+	{
+		acceptClient();
+		return;
+	}
+	std::map<int, Client>::iterator it = _clients.find(p.fd);
+	if (it == _clients.end() || it->second.dead)
+		return;                                      // marked dead this round
+	Client &c = it->second;
+	if (p.revents & POLLIN)
+		handleRead(p.fd, c);
+	else if (p.revents & (POLLHUP | POLLERR))
+		c.dead = true;                               // dead without readable data
+	if (!c.dead && (p.revents & POLLOUT) && !flushOutbuf(c, p.fd))
+		c.dead = true;                               // send failed
+}
+
 int Server::run()
 {
-	std::vector<struct pollfd> pfds; //derived view of _clients, rebuilt each loop
-	int status = 0;
-
-	while (!g_stop){
-		// rebuild the poll set from _clients; clear() keeps the capacity
-		pfds.clear();
-
-		struct pollfd p;
-		p.revents = 0;
-		p.fd = _listenfd;
-		p.events = POLLIN;
-		pfds.push_back(p);
-
-		for (std::map<int, Client>::iterator it = _clients.begin();
-			it != _clients.end(); ++it)
-		{
-			p.fd = it->first;
-			// POLLOUT only when something is queued, otherwise poll never sleeps
-			p.events = POLLIN | (it->second.outbuf.empty() ? 0 : POLLOUT);
-			pfds.push_back(p);
-		}
-
+	std::vector<struct pollfd> pfds;     // derived view of _clients, rebuilt each round
+	while (!g_stop)
+	{
+		buildPollSet(pfds);
 		if (poll(&pfds[0], pfds.size(), 2500) == -1)
 		{
 			if (errno == EINTR)
-				continue;                 // signal handled: poll again
+				continue;                // signal handled: poll again
 			std::cerr << "Error: poll failed" << std::endl;
-			status = 1;
-			break;                        // fatal: leave the loop, ~Server cleans up
+			return (1);                  // ~Server cleans up
 		}
-
 		for (size_t i = 0; i < pfds.size(); i++)
-		{
-			if (!pfds[i].revents) continue;
-			int fd = pfds[i].fd;
-
-			if (fd == _listenfd)
-			{
-				acceptClient();
-				continue;
-			}
-
-			std::map<int, Client>::iterator it = _clients.find(fd);
-			if (it == _clients.end() || it->second.dead) continue; //marked dead this round
-
-			if (pfds[i].revents & POLLIN)
-			{
-				char buf[BUFF_SIZE];
-				ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
-				if (n > 0)
-				{
-					debugDump("RECV", buf, n);
-					it->second.inbuf.append(buf, n);
-
-					std::string line;
-					while (extractLine(it->second.inbuf, line))
-					{
-						debugDump("LINE", line.c_str(), line.size());
-						broadcast(fd, line);
-					}
-					if (it->second.inbuf.size() > MAX_LINE)
-						it->second.inbuf.resize(MAX_LINE); // no \n yet: drop the excess, memory stays bounded
-				}
-				else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK
-					&& errno != EINTR))
-				{
-					if (n < 0) std::cerr << "Error: recv failed" << std::endl;
-					it->second.dead = true;
-					continue;
-				}
-				// else: spurious wakeup, nothing to read; fall through to POLLOUT
-			}
-			else if (pfds[i].revents & (POLLHUP | POLLERR))
-			{
-				it->second.dead = true; // dead without readable data
-				continue;
-			}
-
-			if (pfds[i].revents & POLLOUT)
-			{
-				if (!flushOutbuf(it->second, fd))
-				{
-					it->second.dead = true;
-					continue;
-				}
-			}
-		}
-		sweep();                          // nothing points into _clients anymore
+			handleEvent(pfds[i]);
+		sweep();                         // nothing points into _clients anymore
 	}
-	return (status);
+	return (0);
 }

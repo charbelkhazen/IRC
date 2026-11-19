@@ -4,6 +4,8 @@
 # include <csignal>
 # include <map>
 # include <string>
+# include <vector>
+# include <poll.h>
 # include "Client.hpp"
 
 // set by SIGINT/SIGQUIT (defined in main.cpp); run() checks it so the cleanup runs
@@ -26,6 +28,9 @@ private:
 	void acceptClient();
 	void disconnectClient(int fd);
 	void sweep();
+	void buildPollSet(std::vector<struct pollfd> &pfds) const;
+	void handleEvent(const struct pollfd &p);
+	void handleRead(int fd, Client &c);
 	void broadcast(int senderfd, const std::string &line);
 
 	Server(const Server &);            // not copyable: two copies would close the same fds

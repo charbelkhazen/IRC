@@ -55,6 +55,7 @@ Makefile            + -MMD -MP header dependencies                         (step
 - [x] 7. Pure move commit, behavior unchanged
 - [x] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
 - [~] 9. Merged into step 12 (a `dispatch` that only wraps `broadcast` would be code with no job)
+- [x] 9b. Readability: lower the cyclomatic complexity of core functions (`lizard`), starting with `Server::run` (CCN 23, 93 lines); pure refactor, all tests unchanged; utils and parser left as is. From then on, check lizard at every step
 
 ## Phase 2: protocol core
 - [x] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
