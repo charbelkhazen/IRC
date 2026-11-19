@@ -43,10 +43,11 @@ connect()
 say() { printf '%s' "$2" >&"$1"; sleep 0.3; }   # say <fd> <bytes>
 rep() { printf "%0${2}d" 0 | tr 0 "$1"; }         # rep <char> <count>
 lines() { printf '%s\r\n' "$@"; }                 # expected client output
+e421() { printf ':ircserv 421 %s %s :Unknown command' "$1" "$2"; }   # e421 <nick> <COMMAND>
 
 [ -x "$BIN" ] || { echo "build first: make"; exit 1; }
 
-# ---------- test 1: three clients chat ----------
+# ---------- test 1: three clients, each line answered to its sender only ----------
 start_server
 connect A 7; connect B 8; connect C 9
 say 7 $'hello from A\n'
@@ -56,13 +57,12 @@ kill "$PID_C"; sleep 0.3                          # C disconnects
 say 7 $'after C left\n'
 
 lines 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
-	'hello from B' 'command' 'Client6 has left' > "$D/expA"
-lines 'Welcome, Client5' 'Client6 has joined' \
-	'hello from A' 'command' 'Client6 has left' 'after C left' > "$D/expB"
-lines 'Welcome, Client6' 'hello from A' 'hello from B' > "$D/expC"
-check "A receives B, C and notifications" "$D/expA" "$D/outA"
-check "B receives A, C and notifications" "$D/expB" "$D/outB"
-check "C receives A, B (partial line rebuilt)" "$D/expC" "$D/outC"
+	"$(e421 Client4 HELLO)" 'Client6 has left' "$(e421 Client4 AFTER)" > "$D/expA"
+lines 'Welcome, Client5' 'Client6 has joined' "$(e421 Client5 HELLO)" 'Client6 has left' > "$D/expB"
+lines 'Welcome, Client6' "$(e421 Client6 COMMAND)" > "$D/expC"
+check "A: own 421s and notifications, nothing relayed" "$D/expA" "$D/outA"
+check "B: own 421 and notifications, nothing relayed" "$D/expB" "$D/outB"
+check "C: partial line rebuilt, answered as COMMAND" "$D/expC" "$D/outC"
 
 # server side: lines reassembled exactly as sent, in order, \r\n stripped
 printf '%s\n' 'hello from A' 'hello from B' 'command' 'after C left' > "$D/expS"
@@ -81,8 +81,8 @@ say 8 $'hi A\n'
 kill -0 "$SRV" 2>/dev/null && alive=yes || alive=no
 printf 'yes\n' > "$D/expAlive"; printf '%s\n' "$alive" > "$D/alive"
 check "server survives failed accept" "$D/expAlive" "$D/alive"
-lines 'Welcome, Client4' 'Client5 has joined' 'hi A' > "$D/expA"
-lines 'Welcome, Client5' 'hi B' > "$D/expB"
+lines 'Welcome, Client4' 'Client5 has joined' "$(e421 Client4 HI)" > "$D/expA"
+lines 'Welcome, Client5' "$(e421 Client5 HI)" > "$D/expB"
 check "A unaffected, no ghost client" "$D/expA" "$D/outA"
 check "B unaffected, no ghost client" "$D/expB" "$D/outB"
 : > "$D/empty"
@@ -132,10 +132,11 @@ say 7 $'\n'
 say 7 "$(rep Z 800)"$'\n'                         # complete line > 510 in one recv
 say 7 $'hi\n'
 say 8 $'still there\n'                            # A stayed connected
-lines 'Welcome, Client4' 'Client5 has joined' 'bare newline from B' 'still there' > "$D/expA"
-lines 'Welcome, Client5' "$(rep X 510)" "$(rep Z 510)" 'hi' > "$D/expB"
-check "bare \n understood, forwarded with \r\n" "$D/expA" "$D/outA"
-check "overlong lines cut at 510, sender stays connected" "$D/expB" "$D/outB"
+lines 'Welcome, Client4' 'Client5 has joined' \
+	"$(e421 Client4 "$(rep X 510)")" "$(e421 Client4 "$(rep Z 510)")" "$(e421 Client4 HI)" > "$D/expA"
+lines 'Welcome, Client5' "$(e421 Client5 BARE)" "$(e421 Client5 STILL)" > "$D/expB"
+check "overlong lines cut at 510, sender stays connected" "$D/expA" "$D/outA"
+check "bare \n understood, reply ends with \r\n" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
@@ -162,9 +163,9 @@ sleep 0.5
 connect C 9; kill "$PID_C"; sleep 0.5                                        # abrupt close; reuses fd 6
 kill -INT "$SRV"; wait "$SRV" 2>/dev/null
 # fds shift by one under valgrind (its log file is fd 3): A is Client5
-lines 'Welcome, Client5' 'Client6 has joined' 'last words' 'Client6 has left' \
+lines 'Welcome, Client5' 'Client6 has joined' 'Client6 has left' \
 	'Client6 has joined' 'Client6 has left' > "$D/expA"
-check "line before close delivered, then 'has left'" "$D/expA" "$D/outA"
+check "peer closing mid-round: only join/leave reach A" "$D/expA" "$D/outA"
 printf 'ERROR SUMMARY: 0 errors\n' > "$D/expVg"
 grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log" > "$D/vg"
 check "disconnects mid-round: no invalid memory access" "$D/expVg" "$D/vg"
@@ -180,6 +181,30 @@ if c++ -Wall -Wextra -Werror -std=c++98 tests/parser_test.cpp Message.cpp -o "$D
 else
 	echo "FAIL parser test does not build"; FAIL=$((FAIL + 1))
 fi
+
+# ---------- test 9 (step 12): dispatch: parse, then answer ----------
+start_server
+connect A 7; connect B 8
+say 7 $'hello\n'                                  # lowercase -> echoed uppercased
+say 7 $'foo\nbar\nbaz\n'                          # several commands in one packet, order kept
+say 7 $'\n'; say 7 $'   \n'; say 7 $':alice\n'     # empty, spaces only, prefix only: ignored
+say 7 $':alice NICKX bob\n'                        # prefix skipped, the command is answered
+say 7 $'PRIVMSG #c :hi there\n'                    # params and trailing don't reach the reply
+say 7 $'001 me\n'                                  # a numeric from a client is just unknown
+say 7 'fo'; say 7 $'o2\n'                          # split across two packets
+lines 'Welcome, Client4' 'Client5 has joined' \
+	"$(e421 Client4 HELLO)" "$(e421 Client4 FOO)" "$(e421 Client4 BAR)" "$(e421 Client4 BAZ)" \
+	"$(e421 Client4 NICKX)" "$(e421 Client4 PRIVMSG)" "$(e421 Client4 001)" "$(e421 Client4 FOO2)" > "$D/expA"
+check "every command answered with 421, empty lines ignored" "$D/expA" "$D/outA"
+lines 'Welcome, Client5' > "$D/expB"
+check "commands are never relayed to other clients" "$D/expB" "$D/outB"
+connect C 9                                        # fresh client: its output holds only the burst
+burst=; for i in $(seq 1 300); do burst+="c$i"$'\n'; done
+say 9 "$burst"; sleep 0.5                          # 300 commands in one write
+{ lines 'Welcome, Client6'; for i in $(seq 1 300); do lines "$(e421 Client6 "C$i")"; done; } > "$D/expC"
+check "300 commands in one write: 300 replies, in order" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

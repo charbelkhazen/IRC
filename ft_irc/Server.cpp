@@ -1,4 +1,5 @@
 #include "Server.hpp"
+#include "Message.hpp"
 
 #include <iostream>
 #include <sys/types.h>
@@ -17,6 +18,7 @@
 #define BUFF_SIZE 1024
 #define DEBUG 1
 #define MAX_LINE 510   // 512 incl. \r\n
+#define SERVER_NAME "ircserv"
 
 // prints a byte range with CR and LF escaped so chunk boundaries stay visible
 static void debugDump(const char *label, const char *buf, size_t len)
@@ -97,6 +99,21 @@ static bool flushOutbuf(Client &client, int fd)
 static void queueLine(Client &c, const std::string &line)
 {
 	c.outbuf += line + "\r\n";
+}
+
+// queues ":ircserv <code> <nick> <text>" for c; text holds the numeric's own params
+void Server::reply(Client &c, const std::string &code, const std::string &text)
+{
+	queueLine(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
+}
+
+// every complete line from a client arrives here: parsed, then answered
+void Server::dispatch(Client &c, const std::string &line)
+{
+	Message msg;
+	if (!parseMessage(line, msg))
+		return;                                          // empty line: ignored
+	reply(c, "421", msg.command + " :Unknown command");  // no command exists yet
 }
 
 // queues a line (without terminator) for every client except senderfd;
@@ -213,7 +230,7 @@ void Server::handleRead(int fd, Client &c)
 	while (extractLine(c.inbuf, line))
 	{
 		debugDump("LINE", line.c_str(), line.size());
-		broadcast(fd, line);
+		dispatch(c, line);
 	}
 	if (c.inbuf.size() > MAX_LINE)
 		c.inbuf.resize(MAX_LINE);                    // no \n yet: drop the excess, memory stays bounded
