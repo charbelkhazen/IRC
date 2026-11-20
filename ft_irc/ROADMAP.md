@@ -48,7 +48,7 @@ Server.hpp/.cpp     class Server: listenfd, password, clients, poll loop,  (step
                     acceptClient, disconnectClient, broadcast; ctor throws, dtor closes all fds
 Message.hpp/.cpp    parser                                                 (step 10)
 Replies.hpp         numeric reply formatting                               (step 11)
-Commands.cpp        one handler per command                                (step 12)
+Commands.cpp        one handler per command                                (step 13)
 Channel.hpp/.cpp    channel state                                          (step 20)
 Makefile            + -MMD -MP header dependencies                         (step 7)
 ```
@@ -63,11 +63,11 @@ Makefile            + -MMD -MP header dependencies                         (step
 - [x] 12. Read path `broadcast(line)` → `dispatch(c, line)`: parse, empty line ignored, otherwise `421 Unknown command` (no command exists yet); `appendServerMsgToOutbuf(c, code, text)` → `:ircserv <code> <nick> <text>`
 
 ## Phase 3: registration
-- [ ] 13. `CAP LS` → `CAP * LS :`; ignore `CAP END`; create the dispatch table `std::map<std::string, Handler>` with CAP as its first entry (unknown → 421)
+- [x] 13. `_handlers` table (`std::map<std::string, Handler>`, filled in the constructor), unknown → 421; `CAP LS` → `CAP <target> LS :`, `CAP END` → nothing, no subcommand → 461, other (case-sensitive) → 410; helpers renamed `appendToOutbuf` / `appendServerMsgToOutbuf` (target `*` while the nick is empty)
 - [ ] 14. PASS: 461, 462; wrong password → 464 + ERROR + dead; first command that marks a client dead inside `dispatch`: stop the line loop (`while (!c.dead && extractLine(...))`) and decide guard vs flush on the `!c.dead && POLLOUT` line in `handleEvent` (the final `ERROR` must reach the client)
 - [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers; `appendServerMsgToOutbuf` target is `*` while the nick is empty; add `userPrefix(client)` → `nick!user@host`
 - [ ] 16. `USER <user> 0 * :realname`: 461, 462
-- [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD); before registration, any command other than CAP/PASS/NICK/USER/PING/QUIT → 451
+- [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD); before registration, any command other than CAP/PASS/NICK/USER/PING/QUIT → 451; a client that sent `CAP LS` is registered only after its `CAP END`; irssi also sends `JOIN :` during registration: must not produce an error
 - [ ] 18. `PING <token>` → `PONG ircserv :<token>`; `QUIT [:msg]` → ERROR to the client, QUIT to peers, dead
 - [ ] 19. `MODE <yournick> +i` (irssi) → 221 or ignore (not 421)
 

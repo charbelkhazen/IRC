@@ -18,7 +18,6 @@
 #define BUFF_SIZE 1024
 #define DEBUG 1
 #define MAX_LINE 510   // 512 incl. \r\n
-#define SERVER_NAME "ircserv"
 
 // prints a byte range with CR and LF escaped so chunk boundaries stay visible
 static void debugDump(const char *label, const char *buf, size_t len)
@@ -60,6 +59,7 @@ Server::Server(const char *port, const std::string &password)
 	}
 	freeaddrinfo(res);
 	_listenfd = fd;
+	_handlers["CAP"] = &Server::handleCap;
 	std::cout << "Listening on port " << port << std::endl;
 }
 
@@ -95,16 +95,19 @@ static bool flushOutbuf(Client &client, int fd)
 	return (false); // EPIPE, ECONNRESET...
 }
 
-// queues one IRC line for c; the terminator is added here and only here
-static void appendToOutbuf(Client &c, const std::string &line)
+// appends one IRC line to c.outbuf; the terminator is added here and only here
+void Server::appendToOutbuf(Client &c, const std::string &line)
 {
 	c.outbuf += line + "\r\n";
 }
 
-// queues ":ircserv <code> <nick> <text>" for c; text holds the numeric's own params
-void Server::appendServerMsgToOutbuf(Client &c, const std::string &code, const std::string &text)
+// appends ":ircserv <command> <target> <text>" to c.outbuf: a numeric or a command
+// sent in the server's name; the target is the nick, or * while there is none
+void Server::appendServerMsgToOutbuf(Client &c, const std::string &command,
+	const std::string &text)
 {
-	appendToOutbuf(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
+	std::string target = c.nickname.empty() ? "*" : c.nickname;
+	appendToOutbuf(c, ":" SERVER_NAME " " + command + " " + target + " " + text);
 }
 
 // every complete line from a client arrives here: parsed, then answered
@@ -113,7 +116,11 @@ void Server::dispatch(Client &c, const std::string &line)
 	Message msg;
 	if (!parseMessage(line, msg))
 		return;                                          // empty line: ignored
-	appendServerMsgToOutbuf(c, "421", msg.command + " :Unknown command");  // no command exists yet
+	std::map<std::string, Handler>::iterator it = _handlers.find(msg.command);
+	if (it == _handlers.end())
+		appendServerMsgToOutbuf(c, "421", msg.command + " :Unknown command");
+	else
+		(this->*(it->second))(c, msg);                   // the command's handler
 }
 
 // queues a line (without terminator) for every client except senderfd;

@@ -5,7 +5,7 @@ CXXFLAGS = -Wall -Wextra -Werror -std=c++98
 # .d files: rebuild objects when a header changes
 DEPFLAGS = -MMD -MP
 
-SRCS     = main.cpp Server.cpp Message.cpp
+SRCS     = main.cpp Server.cpp Message.cpp Commands.cpp
 OBJS     = $(SRCS:.cpp=.o)
 DEPS     = $(OBJS:.o=.d)
 

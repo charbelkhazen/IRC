@@ -9,7 +9,9 @@ D=$(mktemp -d)
 PASS=0; FAIL=0
 PIDS=()
 
-cleanup() { for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$D"; }
+TMUX_SOCK="irctest$$"   # private tmux server for the irssi tests
+
+cleanup() { tmux -L "$TMUX_SOCK" kill-server 2>/dev/null; for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$D"; }
 trap cleanup EXIT
 
 check() # name expected_file actual_file
@@ -205,6 +207,54 @@ say 9 "$burst"; sleep 0.5                          # 300 commands in one write
 check "300 commands in one write: 300 replies, in order" "$D/expC" "$D/outC"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 10 (step 13): CAP, the first command in the table ----------
+start_server
+connect A 7; connect B 8
+say 7 $'CAP LS\n'                                 # no capabilities offered
+say 7 $'CAP LS 302\n'                             # what irssi sends: version ignored
+say 7 $'cap LS\n'                                 # command uppercased, found in the table
+say 7 $'CAP END\n'                                # nothing to answer
+say 7 $'CAP\n'                                    # missing subcommand
+say 7 $'CAP FOO bar\n'                            # unknown subcommand
+say 7 $'CAP end\n'; say 7 $'CAP ls\n'             # subcommands are case-sensitive
+say 7 $'NOTCAP LS\n'                              # unknown commands still get 421
+lines 'Welcome, Client4' 'Client5 has joined' \
+	':ircserv CAP Client4 LS :' ':ircserv CAP Client4 LS :' ':ircserv CAP Client4 LS :' \
+	':ircserv 461 Client4 CAP :Not enough parameters' ':ircserv 410 Client4 FOO :Invalid CAP command' \
+	':ircserv 410 Client4 end :Invalid CAP command' ':ircserv 410 Client4 ls :Invalid CAP command' \
+	"$(e421 Client4 NOTCAP)" > "$D/expA"
+check "CAP: LS answered, END silent, errors 461/410, others 421" "$D/expA" "$D/outA"
+lines 'Welcome, Client5' > "$D/expB"
+check "CAP is never relayed to other clients" "$D/expB" "$D/outB"
+exec 7>&- 8>&-
+kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 11 (step 13): irssi, the reference client, run headless in tmux ----------
+# limited until registration works (step 17): NICK/USER still get 421
+if command -v irssi > /dev/null && command -v tmux > /dev/null; then
+	start_server
+	mkdir "$D/irssi"                               # fixed identity: no dependency on the local user
+	printf 'settings = { core = { nick = "bob"; user_name = "tester"; real_name = "Tester"; }; };\n' > "$D/irssi/config"
+	tmux -L "$TMUX_SOCK" new-session -d -x 200 -y 50 "irssi --home=$D/irssi -c 127.0.0.1 -p $PORT"
+	for i in $(seq 1 50); do grep -q '^LINE .*"USER ' "$D/server.log" && break; sleep 0.1; done
+	sleep 0.3
+	tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screen"
+	tmux -L "$TMUX_SOCK" kill-server
+
+	# what irssi sent: without a CAP reply it waits forever and never sends CAP END/NICK/USER
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|NICK|USER) ' > "$D/lines"
+	check "irssi: empty CAP LS accepted, negotiation ended, registration sent" "$D/expS" "$D/lines"
+
+	# what irssi showed: the empty capability list, no CAP error
+	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
+	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)' "$D/screen" > "$D/scr"
+	check "irssi: shows the empty capability list, no CAP error" "$D/expScr" "$D/scr"
+	kill "$SRV" 2>/dev/null; wait 2>/dev/null
+else
+	echo "SKIP irssi tests (irssi or tmux not installed)"
+fi
 
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
