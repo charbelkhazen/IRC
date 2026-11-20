@@ -96,15 +96,15 @@ static bool flushOutbuf(Client &client, int fd)
 }
 
 // queues one IRC line for c; the terminator is added here and only here
-static void queueLine(Client &c, const std::string &line)
+static void appendToOutbuf(Client &c, const std::string &line)
 {
 	c.outbuf += line + "\r\n";
 }
 
 // queues ":ircserv <code> <nick> <text>" for c; text holds the numeric's own params
-void Server::reply(Client &c, const std::string &code, const std::string &text)
+void Server::appendServerMsgToOutbuf(Client &c, const std::string &code, const std::string &text)
 {
-	queueLine(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
+	appendToOutbuf(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
 }
 
 // every complete line from a client arrives here: parsed, then answered
@@ -113,7 +113,7 @@ void Server::dispatch(Client &c, const std::string &line)
 	Message msg;
 	if (!parseMessage(line, msg))
 		return;                                          // empty line: ignored
-	reply(c, "421", msg.command + " :Unknown command");  // no command exists yet
+	appendServerMsgToOutbuf(c, "421", msg.command + " :Unknown command");  // no command exists yet
 }
 
 // queues a line (without terminator) for every client except senderfd;
@@ -124,7 +124,7 @@ void Server::broadcast(int senderfd, const std::string &line)
 		it != _clients.end(); ++it)
 	{
 		if (it->first == senderfd) continue;
-		queueLine(it->second, line);
+		appendToOutbuf(it->second, line);
 	}
 }
 
@@ -148,7 +148,7 @@ void Server::acceptClient()
 	Client &client = _clients[clientfd];
 	client.nickname = oss.str();
 
-	queueLine(client, "Welcome, " + client.nickname);    // reply to the joiner
+	appendToOutbuf(client, "Welcome, " + client.nickname);  // reply to the joiner
 	broadcast(clientfd, client.nickname + " has joined"); // notify the others
 }
 

@@ -32,7 +32,7 @@ private:
 	void handleEvent(const struct pollfd &p);
 	void handleRead(int fd, Client &c);
 	void broadcast(int senderfd, const std::string &line);
-	void reply(Client &c, const std::string &code, const std::string &text);
+	void appendServerMsgToOutbuf(Client &c, const std::string &code, const std::string &text);
 	void dispatch(Client &c, const std::string &line);
 
 	Server(const Server &);            // not copyable: two copies would close the same fds

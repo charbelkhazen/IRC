@@ -35,7 +35,7 @@ Each step: compile (`c++ -Wall -Wextra -Werror -std=c++98 -pedantic`), nc smoke 
 - [x] 3. `accept` checked (on -1, return without registering); `fcntl` checked
 - [x] 4. `poll` checked: `EINTR` → continue, other error → stop
 - [x] 5. Signals: `volatile sig_atomic_t g_stop` set by SIGINT/SIGQUIT (no SIGPIPE ignore: eval on Linux, `MSG_NOSIGNAL` covers it), `while (!g_stop)` so cleanup is reachable. Test: server waiting in poll + `kill -INT` → poll returns EINTR → loop ends, exit 0, all fds closed
-- [x] 6. `extractLine` strips `\r\n` / `\n`; lines cut at 510 bytes (complete line in `extractLine`, pending `inbuf` after the loop), never a disconnect; `queueLine` adds `\r\n` to every outgoing line, in one place
+- [x] 6. `extractLine` strips `\r\n` / `\n`; lines cut at 510 bytes (complete line in `extractLine`, pending `inbuf` after the loop), never a disconnect; `appendToOutbuf` adds `\r\n` to every outgoing line, in one place
 
 Done when: the nc -C com/man/d test works, an immediate restart works (no bind failure), Ctrl-C exits cleanly, valgrind clean.
 
@@ -59,13 +59,13 @@ Makefile            + -MMD -MP header dependencies                         (step
 
 ## Phase 2: protocol core
 - [x] 10. Parser: `[:prefix] COMMAND param* [:trailing]`; command uppercased, at most 15 params, empty lines ignored
-- [~] 11. Merged: `numeric` → `reply(c, code, text)` in step 12; `userPrefix` → step 15
-- [x] 12. Read path `broadcast(line)` → `dispatch(c, line)`: parse, empty line ignored, otherwise `421 Unknown command` (no command exists yet); `reply(c, code, text)` → `:ircserv <code> <nick> <text>`
+- [~] 11. Merged: `numeric` → `appendServerMsgToOutbuf(c, code, text)` in step 12; `userPrefix` → step 15
+- [x] 12. Read path `broadcast(line)` → `dispatch(c, line)`: parse, empty line ignored, otherwise `421 Unknown command` (no command exists yet); `appendServerMsgToOutbuf(c, code, text)` → `:ircserv <code> <nick> <text>`
 
 ## Phase 3: registration
 - [ ] 13. `CAP LS` → `CAP * LS :`; ignore `CAP END`; create the dispatch table `std::map<std::string, Handler>` with CAP as its first entry (unknown → 421)
 - [ ] 14. PASS: 461, 462; wrong password → 464 + ERROR + dead; first command that marks a client dead inside `dispatch`: stop the line loop (`while (!c.dead && extractLine(...))`) and decide guard vs flush on the `!c.dead && POLLOUT` line in `handleEvent` (the final `ERROR` must reach the client)
-- [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers; `reply` target is `*` while the nick is empty; add `userPrefix(client)` → `nick!user@host`
+- [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers; `appendServerMsgToOutbuf` target is `*` while the nick is empty; add `userPrefix(client)` → `nick!user@host`
 - [ ] 16. `USER <user> 0 * :realname`: 461, 462
 - [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD); before registration, any command other than CAP/PASS/NICK/USER/PING/QUIT → 451
 - [ ] 18. `PING <token>` → `PONG ircserv :<token>`; `QUIT [:msg]` → ERROR to the client, QUIT to peers, dead
@@ -77,7 +77,7 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 - [ ] 20. Channel: `name, members set<int>, ops set<int>, invited set<int>, topic, key, limit, inviteOnly, topicRestricted`; `broadcast(clients, msg, excludefd)`
 - [ ] 21. `JOIN #a,#b k1,k2`: 476/403, 475, 473, 471; first member becomes op; JOIN echoed to everyone **including the joiner**; 332 if a topic is set; 353 (`@` before ops) + 366; remove the used invite
 - [ ] 22. `PART #c [:reason]`: 403, 442; PART to everyone including the parting client; delete the channel when empty
-- [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `queueLine`
+- [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `appendToOutbuf`
 - [ ] 24. Disconnect/QUIT: send QUIT once to each peer (a set across shared channels); remove from channels and invite lists; delete empty channels
 - [ ] 25. Optional: minimal `WHO` (315)
 
