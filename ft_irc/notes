@@ -66,3 +66,234 @@ Atomicity prevents this.
 
 - extern keyword
 extern int shared_score; means Declared here, defined elsewhere
+
+
+- CAP is a command used by client immediately after connecting to the server. The client uses it to discover and request optional server features.
+
+e.g CAP LS 302
+CAP: IRC command.
+LS: Subcommand asking the server to list supported capabilities.
+302: Requested capability-negotiation protocol version (3.2), not a numeric reply code.
+The server responds with a list of available capabilities, which the client may then request using CAP REQ.
+or server can announce no capabilities. irssi then sends CAP END and goes on with registration.
+
+
+- weird pointer to function syntax:
+### **1. Without**`typedef`
+
+void (Server::*handler)(Client &, const Message &);
+
+Declares `handler` as a variable holding a pointer to a `Server` member function.
+
+### **2. With**`typedef`
+
+typedef void (Server::*Handler)(Client &, const Message &);
+
+Handler handler;
+
+- `typedef` creates a **type alias** called `Handler`.
+- `Handler handler;` declares a variable of that type.
+
+### **3. Simpler example**
+
+// Without typedef
+int *ptr;
+
+// With typedef
+typedef int* IntPtr;
+IntPtr ptr;
+
+- Static member:
+A static member belongs to the class itself, whereas a non-static member belongs to each individual object (instance).
+
+class Player {
+public:
+    static int totalPlayers; // Shared by ALL players
+    int score;               // Each player has its own
+};
+
+int Player::totalPlayers = 0;
+
+int main() {
+    Player a, b;
+
+    a.score = 10;
+    b.score = 20;
+
+    Player::totalPlayers = 2;
+}
+
+- Why use sweep and not kill directly the concerned fd
+
+first here is the disconnect function we previously used:
+void Server::disconnectClient(int fd)
+{
+        _clients.erase(fd);                  // frees the Client that c refers to
+        close(fd);
+}
+it cleanly removes from map the client in question
+
+
+How it looked before step 8 (commit ea636d4^, all in run())
+
+std::map<int, Client>::iterator it = _clients.find(fd);
+if (it == _clients.end()) continue;              // already dropped this round
+
+if (POLLIN) {
+        n = recv(...);
+        if (n > 0) {
+                it->second.inbuf.append(buf, n);
+                while (extractLine(it->second.inbuf, line))
+                        broadcast(fd, line);                 // lines were only relayed: nobody disconnects here
+        }
+        else if (n == 0 || real error) { disconnectClient(fd); continue; }   // erase + close NOW
+}
+else if (POLLHUP | POLLERR)        { disconnectClient(fd); continue; }
+if (POLLOUT && !flushOutbuf(it->second, fd)) { disconnectClient(fd); continue; }
+
+That code was correct: every immediate erase was followed by continue, so it was never used after it.
+
+BUT WE WERE ANTICIPATING A LATENT ISSUE:
+
+In step 9/12, broadcast(fd, line) was going to become dispatch(c, line). Commands like QUIT end the client from inside the line loop, and there is no continue there. To show this, we injected a simulated QUIT into a throwaway copy of the code:
+
+while (extractLine(it->second.inbuf, line)) {
+        broadcast(fd, line);
+        if (line == "BYE") disconnectClient(fd);     // erase while the loop is still running
+}                                                // next check: extractLine reads it->second.inbuf → freed
+
+How step 8 solved it (ea636d4)
+
+struct Client { Client() : dead(false) {} ... bool dead; };
+
+if (it == _clients.end() || it->second.dead) continue;   // skip clients marked dead this round
+... disconnectClient(fd)  →  it->second.dead = true;      // in all 3 places, continue kept
+
+for (each pfd) { ... }
+sweep();      // after the round: collect dead fds, then disconnectClient each one (erase + close)
+
+
+- why setting client to dead is not enough in password handler
+
+If handlePass set dead = true, the ERROR would never be sent, because flushBufOut() is guarded by a dead check
+
+also you can't move the flushBufOut outside of the POLLOUT section : You cannot flush out inside of the password handler because there might be the edge case of a failure if pollout is not set, you'll end up sending partly or not sending the error message on edge cases (busy send kernel buffer)
+
+- General Mental Model for code logic
+
+while() {
+    build pfds set all 
+    poll()
+    accept if pollin and server fd and resgister as new client
+    if client pollin -> client has sent sometihng -> call recv() once, then for each line found -> dispatch
+    if pollout and client -> flush buf
+    sweep()
+}
+
+- TCP protocol's RST and FIN
+
+close(fd) of some socket when kernel's recv socket is not fully empty triggers a RST instead of FIN message in the tcp protocol
+
+note: It's important to note that there is a recv kernel buffer per clientfd in the server
+and It's important to note that there is a send kernel buffer per clientfd in the server
+NOT JUST ONE BUFFER FOR ALL CLIENTS
+
+
+- Closing a TCP connection can destroy the data you just sent.
+When a program calls close(), the other side normally gets everything that was sent, then a clean "end" (FIN).
+But if the other side sends something after that (or data is left unread when close() runs), the kernel answers with a reset (RST). A reset tells the other side "this connection was aborted", and it may throw away data it hadn't read yet, like our ERROR.
+
+The general lesson: "send a goodbye, then close" is not guaranteed delivery. Robust servers do a lingering close: stop sending, keep reading for a short while, then close. You'll meet this again in any network project (HTTP servers, webserv, etc.).
+
+
+- Mutation testing
+
+A mutation is a version of code that is wrong, it is used againt suite to make sure test suite fails for the introduced bug, otherwise tests are not good enough
+
+Mutation testing is a technique used to evaluate the quality of your tests by deliberately introducing small bugs into your code and checking whether your tests detect them.
+
+Concrete example
+
+1. Original code
+
+bool isAdult(int age) { return age >= 18; }
+
+2. Existing tests
+
+assert(isAdult(20) == true);
+assert(isAdult(15) == false);
+
+Both tests pass.
+
+3. Introduce a mutation (intentional bug)
+
+bool isAdult(int age) { return age > 18; }
+
+4. Run the tests again
+
+Both tests still pass, despite the code being incorrect.
+
+This means the mutation survived, exposing a weakness in our tests.
+
+5. Improve the tests
+
+assert(isAdult(18) == true);
+
+Now the mutated code fails the test. The mutation is killed
+
+The original code is restored.
+
+Key terminology
+
+- **Mutant:** a deliberately modified version of the code.
+- **Killed mutant:** a mutation detected by the tests.
+- **Surviving mutant:** a mutation not detected by the tests.
+
+**Unit testing tests your code. Mutation testing tests your tests.**
+
+
+
+- Tests internals - tests and checks
+
+A test could contain different checks e.g.
+
+void test_isAdult() {
+    assert(isAdult(18) == true);
+    assert(isAdult(17) == false);
+    assert(isAdult(25) == true);
+}
+
+
+- Real IRC implementation messages
+On registration: the new user gets 001 (Welcome), sent only to them. Nobody else is told someone connected.
+On departure: a registered user's QUIT goes only to users who share a channel with them (steps 18 and 21), never to everyone.
+
+
+- Reasoning about : client sending PASS wrong + CAP LS once
+
+so here is a mental image of what the code logic does
+
+while() {
+    build pfds set all 
+    poll()
+    accept if pollin and server fd and resgister as new client
+    if client pollin -> client has sent sometihng -> call recv() once, then for each line found -> dispatch
+    if pollout and client -> flush buf
+    sweep()
+}
+
+upon receiving the pass wrong + cap ls once
+
+if client pollin -> recv -> empty from recv kernel bufffer to your buffer -> dispatch for each line: first dispatch -> pass command handled -> set closing , second dispatch will fail because closing is set. No issues however...All good
+
+Issue is when not both lines are received together; resulting in a non empty recv kernel buffer at close()
+
+two scenarios:
+
+- The CAP arrives late, but before close(). That was the old bug: a closing client was no longer read, so the CAP stayed in the kernel buffer and close() sent a reset. It's fixed now: we keep reading closing clients, so that CAP gets recv'd and the buffer is empty at close().
+
+- The CAP arrives after close(). This is the remaining case. The buffer was empty when we closed (a clean FIN), but then the CAP lands on a socket that no longer exists, and the kernel answers it with a reset. If the client hasn't printed the ERROR yet, it drops it.
+
+to solve the pending issue:
+The textbook version uses shutdown(), which the subject forbids.
+I choose thus to keep it neglected as its a rare case + too extreme for 42's IRC

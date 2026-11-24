@@ -1,0 +1,116 @@
+What we agreed, and what I did
+1. First agreement: remove the two "extreme" checks, the 20-round loop and C's output check.
+2. Then you asked whether M6 was the extreme case. I said no, and proposed keeping the loop, but tolerating up to 5 losses. You said ok.
+3. What I applied: - ✅ Removed C's output check. - ✅ Kept the loop, with the "up to 5 lost" tolerance (per point 2). - ✅ Added the ROADMAP note. - ✅ Full suite: 93/93, three times.
+
+So yes, one test was removed, and the loop was kept on purpose, as agreed in point 2.
+
+What M6 is....
+The issue....
+What I recommend now...
+
+
+Test 12 checks the PASS command.
+
+It contains 7 checks:
+
+1. The replies to PASS. Client A sends PASS with no password and gets 461. It sends the correct password three ways (PASS pw, PASS :pw, pass pw) and gets no reply. It sends PASS PW (wrong case) and gets 464 followed by ERROR.
+
+2. The connection is really closed. The test counts the server's open sockets before and after the wrong password: 4 before, 3 after.
+
+3. Nothing is handled after a wrong password. Client C sends a wrong password with a CAP command right behind it. The server's log must show that the CAP was never handled.
+
+4. The other clients aren't disturbed. Client B receives only "Client4 has left", nothing else.
+if a client has wrong pass -> other client should recevie a Client X has left broadcast
+
+5. The loop. Twenty times, a new client sends a wrong password plus one more line. At most 5 of the 20 may miss their ERROR. This is the check that only weakly catches M6.
+
+6. Half-close. A Python client sends the wrong password and hangs up at the same moment; it must still receive 464 and ERROR.
+
+7. Broken connection. A Python client that never reads and then breaks the connection must be removed immediately. This one tests drop(), not PASS.
+
+
+Should absolutely pass:
+
+1, 2, 3, 4, 6, 7
+
+5
+
+
+check 5: 20 times a new client sends a wrong password + a line 
+
+--------------------------------------------
+????The only thing removed is one check inside test 12: the comparison of client C's output after PASS wrong + CAP LS. The server-log check on C (line 253) stays????
+removed check: "PASS wrong + CAP in one packet: lines after the wrong PASS ignored"
+Client C sent PASS wrong + CAP LS once, and the check compared what C received with the expected 464 + ERROR. It was removed because that ERROR can be lost at random (the reset problem).
+
+--------------------------------------------------------------
+
+Reasoning about : client sending PASS wrong + CAP LS once
+
+so here is a mental image of what the code logic does
+
+while() {
+    build pfds set all 
+    poll()
+    accept if pollin and server fd and resgister as new client
+    if client pollin -> client has sent sometihng -> call recv() once, then for each line found -> dispatch
+    if pollout and client -> flush buf
+    sweep()
+}
+
+upon receiving the pass wrong + cap ls once
+
+if client pollin -> recv -> empty from recv kernel bufffer to your buffer -> dispatch for each line: first dispatch -> pass command handled -> set closing , second dispatch will fail because closing is set. No issues however...All good
+
+Issue is when not both lines are received together; resulting in a non empty recv kernel buffer at close()
+
+two scenarios:
+
+- The CAP arrives late, but before close(). That was the old bug: a closing client was no longer read, so the CAP stayed in the kernel buffer and close() sent a reset. It's fixed now: we keep reading closing clients, so that CAP gets recv'd and the buffer is empty at close().
+
+- The CAP arrives after close(). This is the remaining case. The buffer was empty when we closed (a clean FIN), but then the CAP lands on a socket that no longer exists, and the kernel answers it with a reset. If the client hasn't printed the ERROR yet, it drops it.
+
+to solve the pending issue:
+The textbook version uses shutdown(), which the subject forbids.
+I keep as is, and purposely neglect because rare and too extreme for 42's irc
+
+
+Here is my question for you : You remove the check: "PASS wrong + CAP in one packet: lines after the wrong PASS ignored"
+
+but I think that its a minimum requirements check to do, but without stressing the system. Do you understand what I mean?
+
+
+
+
+----------------------------------------------------------------------------------------------------------------
+I'm suggesting we bring back the removed check, changing only how client C sends its message so that it can't fail at random:
+
+1. C sends PASS wro (half a line, so nothing happens yet).
+2. C sends ng\r\nCAP LS\r\n (it completes the PASS line and adds CAP, in the same piece).
+3. Check: C receives exactly 464 + ERROR.
+
+Because the CAP arrives together with the end of the PASS line, the server always reads it before closing, so nothing ever arrives late and the check is reliable.
+
+It also tests split data (PASS wro + ng), like the subject's com/man/d example.
+
+That's about 3 lines changed in test 12. Everything else stays as it is.
+
+
+
+----------------------------------------------------------------------------------------------
+
+is the loop too strict??
+
+
+----------------------------------------------------------------------------------------------
+
+todo: 
+- bring back the removed check and make it more realistic (yet robust) as agreed
+
+
+
+
+
+
+

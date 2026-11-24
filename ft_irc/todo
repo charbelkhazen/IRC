@@ -1,12 +1,18 @@
->> Understand what it does exactly and understand the exact sendit performs 
+>> pending: make tests fast, RST issue
+
+>> kernel recv between a usr recv() and close() is not solved (RST instead of FIN)
+
+>> integrate code viewer : gitnexus + gitdiagram both should be incoproated to the flow
+
+>> incorporate nvim into the workflow
 
 >> are we returning false or true or err ? Is it consistent??? (e.g. flushout returns false ...But I recall seing other functions returning true or err - note: sota is 1 usually e.g. int main)
-
->> integrate code viewer 
 
 >> Claude usage and difficulty level understand your plan (see gpt)
 
 >> build ultimate claude.md
+
+>> Need to nuderstand all the commands used e.g. what is 421, 302...
 
 >> Have persistent tests (along the feature tests)
 	nc should be used 3al akid
@@ -21,71 +27,3 @@ Acceptance criteria:
 
 Write automated tests covering these criteria.
 Run all tests and fix failures before finishing.
-
-
-
-
-
-to rm
-@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@2
-WHAT I WAS DOING LAST
-
-a. reply: a private Server method, next to queueLine.
-// queues ":ircserv <code> <nick> <text>" for c
-void Server::reply(Client &c, const std::string &code, const std::string &text)
-{
-        queueLine(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
-}
-The * for clients without a nickname comes in step 15, when nicknames can be empty.
-
-b. dispatch:
-// every complete line from a client arrives here
-void Server::dispatch(Client &c, const std::string &line)
-{
-        Message msg;
-        if (!parseMessage(line, msg))
-                return;                                          // empty line: ignored
-        reply(c, "421", msg.command + " :Unknown command");  // no command exists yet
-}
-The std::map<command, Handler> table moves to step 13. Today it would be empty, and step 13 creates it together with its first entry, CAP.
-
-c. handleRead: the chat behavior ends.
-broadcast(fd, line);     →     dispatch(c, line);
-
-importantly:
-in handleRead's line loop, every line a client sends is forwarded to all the other clients. That's the multichat behavior:
-while (extractLine(c.inbuf, line))
-{
-        debugDump("LINE", line.c_str(), line.size());
-        broadcast(fd, line);          // A writes "hello" → B and C receive "hello"
-}
-Step 12 replaces that single call:
-        dispatch(c, line);
-
-So there are no broadcasting to other clients when client sends a message
-
-
-
-I KNow that a reply should be formatted like this per IRC protocol
-[@tags] [:prefix] COMMAND [params] [:trailing]\r\n
-3digit numeric code should be in place of comand
-
-yet here 
-reply(c, "421", msg.command + " :Unknown command");  // no command exists yet
-
-and given
-void Server::reply(Client &c, const std::string &code, const std::string &text)
-{
-        queueLine(c, ":" SERVER_NAME " " + code + " " + c.nickname + " " + text);
-}
-
-this results in the message
-
-:SERVER_NAME 421 nickname command unknown command
-
-does not seem to bind to the usual grammar as command is also after the 421 which is supposed to take the place of command
-isnt there anything wrong, if not clarify my confusion
-
-
-side note:
-why send with prefix (are we not handling prefix but assuming that client interacting with server is handling it)
