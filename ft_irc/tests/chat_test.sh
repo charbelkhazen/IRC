@@ -13,6 +13,7 @@ TMUX_SOCK="irctest$$"   # private tmux server for the irssi tests
 
 cleanup() { tmux -L "$TMUX_SOCK" kill-server 2>/dev/null; for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; rm -rf "$D"; }
 trap cleanup EXIT
+trap '' PIPE            # writing to a client the server closed fails that check, not the whole run
 
 check() # name expected_file actual_file
 {
@@ -230,28 +231,120 @@ check "CAP is never relayed to other clients" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
-# ---------- test 11 (step 13): irssi, the reference client, run headless in tmux ----------
-# limited until registration works (step 17): NICK/USER still get 421
-if command -v irssi > /dev/null && command -v tmux > /dev/null; then
+# ---------- test 12 (step 14): PASS ----------
+start_server
+connect A 7; connect B 8; connect C 9 plain        # C: plain nc, sends exactly the bytes written
+say 7 $'PASS\n'                                   # missing param
+say 7 $'PASS pw\n'; say 7 $'PASS :pw\n'; say 7 $'pass pw\n'   # correct: no reply
+say 7 $'CAP LS\n'                                 # still connected, and every PASS above was silent
+socks() { ls -l "/proc/$SRV/fd" 2>/dev/null | grep -c socket; }
+before=$(socks)
+say 7 $'PASS PW\n'; sleep 0.3                     # case-sensitive: wrong
+after=$(socks)
+say 9 'PASS wro'                                   # split: the line completes in the next piece,
+say 9 $'ng\r\nCAP LS\r\n'; sleep 0.3             #   which also carries the CAP (read in one recv)
+lines 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
+	':ircserv 461 Client4 PASS :Not enough parameters' ':ircserv CAP Client4 LS :' \
+	':ircserv 464 Client4 :Password incorrect' 'ERROR :Password incorrect' > "$D/expA"
+check "PASS: 461, silent when correct, 464 + ERROR when wrong" "$D/expA" "$D/outA"
+printf 'sockets: 4 -> 3\n' > "$D/expSock"; printf 'sockets: %s -> %s\n' "$before" "$after" > "$D/sock"
+check "PASS wrong: the server closes the connection after the ERROR" "$D/expSock" "$D/sock"
+sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -iE '^(PASS|CAP)' > "$D/lines"
+printf '%s\n' 'PASS' 'PASS pw' 'PASS :pw' 'pass pw' 'CAP LS' 'PASS PW' 'PASS wrong' > "$D/expS"
+check "PASS wrong: the server handles nothing after it (LINE log)" "$D/expS" "$D/lines"
+lines 'Welcome, Client6' 'Client4 has left' ':ircserv 464 Client6 :Password incorrect' 'ERROR :Password incorrect' > "$D/expC"
+check "PASS wrong split + CAP: exactly 464 + ERROR, the CAP ignored" "$D/expC" "$D/outC"
+lines 'Welcome, Client5' 'Client6 has joined' 'Client4 has left' 'Client6 has left' > "$D/expB"
+check "PASS wrong: the others see the client leave, nothing else" "$D/expB" "$D/outB"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# a closing client is still read (input discarded): closing a socket with unread input sends
+# RST, and the client may lose the ERROR. Without that read, ~half the ERRORs are lost; with it,
+# none on an idle machine, but data the client sends after our close() still triggers RST
+# (~1 in 9 on a loaded machine, not fixed: see ROADMAP step 14). Up to 5 of 20 lost is accepted.
+# Limit: removing POLLIN for closing clients loses only ~4 of 20, so this loop catches it only sometimes.
+start_server
+lost=0
+for i in $(seq 1 20); do
+	mkfifo "$D/inR"
+	nc -C 127.0.0.1 "$PORT" < "$D/inR" > "$D/outR" & PR=$!
+	exec 6> "$D/inR"; sleep 0.1
+	printf 'PASS wrong\nCAP LS\n' >&6; sleep 0.3
+	grep -q '^ERROR :Password incorrect' "$D/outR" || lost=$((lost + 1))
+	exec 6>&-; kill "$PR" 2>/dev/null; wait "$PR" 2>/dev/null; rm -f "$D/inR"
+done
+[ "$lost" -le 5 ] && res="lost: 5 or fewer" || res="lost: $lost"
+printf 'lost: 5 or fewer\n' > "$D/expLost"; printf '%s\n' "$res" > "$D/lost"
+check "PASS wrong + more input, 20 times: the ERROR arrives (at most 5 lost)" "$D/expLost" "$D/lost"
+kill "$SRV" 2>/dev/null; wait 2>/dev/null
+
+if command -v python3 > /dev/null; then
+	# PASS bad and the client's FIN arrive together: the closing client still gets its ERROR
 	start_server
-	mkdir "$D/irssi"                               # fixed identity: no dependency on the local user
+	timeout 5 python3 -I tests/raw_client.py "$PORT" half-close > "$D/outH"
+	lines 'Welcome, Client4' ':ircserv 464 Client4 :Password incorrect' 'ERROR :Password incorrect' > "$D/expH"
+	check "PASS wrong then half-close: 464 + ERROR still delivered" "$D/expH" "$D/outH"
+	kill "$SRV" 2>/dev/null; wait 2>/dev/null
+	# a broken connection is removed even with output still queued (drop() empties the outbuf)
+	start_server
+	python3 -I tests/raw_client.py "$PORT" slow-reset
+	for i in $(seq 1 30); do [ "$(socks)" = 1 ] && break; sleep 0.1; done
+	errs=$(grep -cE '(send|recv) failed' "$D/server.log")   # reset seen by recv or by send: 1 error
+	printf 'sockets: 1\nerrors: 1\n' > "$D/expSl"
+	printf 'sockets: %s\nerrors: %s\n' "$(socks)" "$errs" > "$D/sl"
+	check "broken with output queued: removed at once, one error (no send loop)" "$D/expSl" "$D/sl"
+	kill "$SRV" 2>/dev/null; wait 2>/dev/null
+else
+	echo "SKIP raw client tests (python3 not installed)"
+fi
+
+# ---------- test 13 (step 14): wrong PASS under valgrind ----------
+valgrind --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
+SRV=$!; PIDS+=("$SRV"); sleep 1.5
+connect A 7; connect B 8
+say 7 $'PASS bad\nCAP LS\n'; sleep 0.5            # closing path: flush, then removal by sweep()
+kill -INT "$SRV"; wait "$SRV" 2>/dev/null
+# fds shift by one under valgrind: A is Client5, B is Client6
+lines 'Welcome, Client6' 'Client5 has left' > "$D/expB"
+check "PASS wrong under valgrind: client removed" "$D/expB" "$D/outB"
+printf 'ERROR SUMMARY: 0 errors\n' > "$D/expVg"
+grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log" > "$D/vg"
+check "PASS wrong: no invalid memory access" "$D/expVg" "$D/vg"
+exec 7>&- 8>&-
+kill "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
+# limited until registration works (step 17): NICK/USER still get 421
+# run_irssi <password> <server log pattern to wait for>: screen in $D/screen, lines sent in $D/lines
+run_irssi()
+{
+	start_server
+	rm -rf "$D/irssi"; mkdir "$D/irssi"            # fixed identity: no dependency on the local user
 	printf 'settings = { core = { nick = "bob"; user_name = "tester"; real_name = "Tester"; }; };\n' > "$D/irssi/config"
-	tmux -L "$TMUX_SOCK" new-session -d -x 200 -y 50 "irssi --home=$D/irssi -c 127.0.0.1 -p $PORT"
-	for i in $(seq 1 50); do grep -q '^LINE .*"USER ' "$D/server.log" && break; sleep 0.1; done
-	sleep 0.3
+	tmux -L "$TMUX_SOCK" new-session -d -x 200 -y 50 "irssi --home=$D/irssi -c 127.0.0.1 -p $PORT -w $1"
+	for i in $(seq 1 50); do grep -q "$2" "$D/server.log" && break; sleep 0.1; done
+	sleep 0.5
 	tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screen"
 	tmux -L "$TMUX_SOCK" kill-server
-
-	# what irssi sent: without a CAP reply it waits forever and never sends CAP END/NICK/USER
-	printf '%s\n' 'CAP LS 302' 'CAP END' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|NICK|USER) ' > "$D/lines"
-	check "irssi: empty CAP LS accepted, negotiation ended, registration sent" "$D/expS" "$D/lines"
-
-	# what irssi showed: the empty capability list, no CAP error
-	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
-	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)' "$D/screen" > "$D/scr"
-	check "irssi: shows the empty capability list, no CAP error" "$D/expScr" "$D/scr"
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER) ' > "$D/lines"
+}
+if command -v irssi > /dev/null && command -v tmux > /dev/null; then
+	run_irssi pw '^LINE .*"USER '
+	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
+	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent" "$D/expS" "$D/lines"
+	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
+	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect' "$D/screen" > "$D/scr"
+	check "irssi: shows the empty capability list, no CAP or PASS error" "$D/expScr" "$D/scr"
+
+	run_irssi bad '^LINE .*"PASS '
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS bad' > "$D/expS"
+	check "irssi wrong password: nothing handled after PASS" "$D/expS" "$D/lines"
+	printf '%s\n' 'Password incorrect' 'ERROR Password incorrect' 'Connection lost' > "$D/expScr"
+	grep -oE 'ERROR Password incorrect|Password incorrect|Connection lost' "$D/screen" > "$D/scr"
+	check "irssi wrong password: shows 464, ERROR, then the closed connection" "$D/expScr" "$D/scr"
 else
 	echo "SKIP irssi tests (irssi or tmux not installed)"
 fi

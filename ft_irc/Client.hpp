@@ -7,11 +7,12 @@
 // outbuf holds bytes queued for this client but not yet accepted by the kernel
 struct Client
 {
-	Client() : dead(false) {}   // C++98: without it, a bool member may be uninitialized
+	Client() : passOk(false), closing(false) {}   // C++98: bool members are not zeroed otherwise
 	std::string nickname;
 	std::string inbuf;
 	std::string outbuf;
-	bool dead;                  // marked during the round, removed by Server::sweep()
+	bool passOk;                   // correct PASS received (required at registration, step 17)
+	bool closing;                  // no more commands handled; removed by Server::sweep() once outbuf is empty
 	// later: channels...
 };
 

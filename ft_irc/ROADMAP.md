@@ -53,7 +53,7 @@ Channel.hpp/.cpp    channel state                                          (step
 Makefile            + -MMD -MP header dependencies                         (step 7)
 ```
 - [x] 7. Pure move commit, behavior unchanged
-- [x] 8. Deferred removal: disconnecting sets `client.dead = true`; `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
+- [x] 8. Deferred removal: disconnecting sets `client.dead = true` (replaced by `closing` in step 14); `sweep()` after the dispatch loop removes the client from channels and `clients`, then `close`
 - [~] 9. Merged into step 12 (a `dispatch` that only wraps `broadcast` would be code with no job)
 - [x] 9b. Readability: lower the cyclomatic complexity of core functions (`lizard`), starting with `Server::run` (CCN 23, 93 lines); pure refactor, all tests unchanged; utils and parser left as is. From then on, check lizard at every step
 
@@ -63,12 +63,13 @@ Makefile            + -MMD -MP header dependencies                         (step
 - [x] 12. Read path `broadcast(line)` → `dispatch(c, line)`: parse, empty line ignored, otherwise `421 Unknown command` (no command exists yet); `appendServerMsgToOutbuf(c, code, text)` → `:ircserv <code> <nick> <text>`
 
 ## Phase 3: registration
-- [x] 13. `_handlers` table (`std::map<std::string, Handler>`, filled in the constructor), unknown → 421; `CAP LS` → `CAP <target> LS :`, `CAP END` → nothing, no subcommand → 461, other (case-sensitive) → 410; helpers renamed `appendToOutbuf` / `appendServerMsgToOutbuf` (target `*` while the nick is empty)
-- [ ] 14. PASS: 461, 462; wrong password → 464 + ERROR + dead; first command that marks a client dead inside `dispatch`: stop the line loop (`while (!c.dead && extractLine(...))`) and decide guard vs flush on the `!c.dead && POLLOUT` line in `handleEvent` (the final `ERROR` must reach the client)
-- [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers; `appendServerMsgToOutbuf` target is `*` while the nick is empty; add `userPrefix(client)` → `nick!user@host`
+- [x] 13. `_handlers` table (`std::map<std::string, Handler>`, filled in the constructor), unknown → 421; `CAP LS` → `CAP <target> LS :`, `CAP END` → nothing, no subcommand → 461, other (case-sensitive) → 410; helpers renamed `appendToOutbuf` / `appendServerMsgToOutbuf` (target `*` while the nick is empty); step 14: the latter became `serverMsg`, which only builds the line, so `appendToOutbuf` is the only function that appends
+- [x] 14. `dead` → `closing` (one flag: no more commands handled, removed by `sweep()` once outbuf is empty; `drop()` empties the outbuf of a broken connection; `appendToOutbuf` ignores closing clients; a closing client is still read, input discarded: closing a socket with unread input sends RST and the client can lose the ERROR). PASS: 461; wrong → 464 + `ERROR :Password incorrect` + closing; correct → `passOk`. Known limit: data the client sends after our `close()` gets a reset (RST) and the client may lose the ERROR (~1 in 9 on a loaded machine, never seen idle); full fix = lingering close (wait for the client to hang up, or ~1 s, before closing), not needed for the evaluation
+- [ ] 14b. Test speed (after the step 14 commit, before step 15, tests only): 1) time each test group; 2) replace the fixed `sleep 0.3` in `say` (and the 1.5 s valgrind start) with `wait_for <file> <pattern>` (poll every 0.05 s, max ~1.5 s; wait for the last expected line, then 0.1 s settle; silence checks keep a short sleep); rerun all mutations; 3) fast mode (`FAST=1` skips valgrind/irssi/loops, prints "FAST MODE: incomplete") only if valgrind/irssi still dominate
+- [ ] 15. NICK: 431, 432 (first char a letter or ``[]\`_^{|}``, ≤ 9 chars), 433; after registration send `:old!u@h NICK new` to self and channel peers; `serverMsg` target is `*` while the nick is empty; add `userPrefix(client)` → `nick!user@host`
 - [ ] 16. `USER <user> 0 * :realname`: 461, 462
-- [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD); before registration, any command other than CAP/PASS/NICK/USER/PING/QUIT → 451; a client that sent `CAP LS` is registered only after its `CAP END`; irssi also sends `JOIN :` during registration: must not produce an error
-- [ ] 18. `PING <token>` → `PONG ircserv :<token>`; `QUIT [:msg]` → ERROR to the client, QUIT to peers, dead
+- [ ] 17. PASS + NICK + USER → 001–004 + 422 (no MOTD), sent only to the new user (nobody else is told); before registration, any command other than CAP/PASS/NICK/USER/PING/QUIT → 451; 462 for PASS/USER after registration; no correct PASS → 464 + ERROR + closing; a client that sent `CAP LS` is registered only after its `CAP END`; irssi also sends `JOIN :` during registration: must not produce an error; remove the chat leftovers: `Welcome, ClientN` on connect and the `has joined` / `has left` broadcasts to everyone are not IRC (an unregistered client is invisible; a registered user's QUIT goes only to users sharing a channel, steps 18/21). After this step a wrong PASS sends nothing to other clients; update tests 1, 7, 9, 10, 12 (check 4: B receives nothing), 13 accordingly
+- [ ] 18. `PING <token>` → `PONG ircserv :<token>`; `QUIT [:msg]` → ERROR to the client, `:nick!user@host QUIT :msg` only to users sharing a channel with it (each once, never to everyone), closing; a client lost without QUIT (recv 0, error) gets the same QUIT sent to its channel peers
 - [ ] 19. `MODE <yournick> +i` (irssi) → 221 or ignore (not 421)
 
 Done when: irssi connects with the password and shows no errors; `nc -C` registration works by hand.
@@ -76,8 +77,8 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 ## Phase 4: channels and messages
 - [ ] 20. Channel: `name, members set<int>, ops set<int>, invited set<int>, topic, key, limit, inviteOnly, topicRestricted`; `broadcast(clients, msg, excludefd)`
 - [ ] 21. `JOIN #a,#b k1,k2`: 476/403, 475, 473, 471; first member becomes op; JOIN echoed to everyone **including the joiner**; 332 if a topic is set; 353 (`@` before ops) + 366; remove the used invite
-- [ ] 22. `PART #c [:reason]`: 403, 442; PART to everyone including the parting client; delete the channel when empty
-- [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `appendToOutbuf`
+- [ ] 22. `PART #c [:reason]`: 403, 442; PART to every member of that channel, including the parting client; delete the channel when empty
+- [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `appendToOutbuf`; test that a message to a closing client is not queued (the `appendToOutbuf` guard has no observable effect before channels)
 - [ ] 24. Disconnect/QUIT: send QUIT once to each peer (a set across shared channels); remove from channels and invite lists; delete empty channels
 - [ ] 25. Optional: minimal `WHO` (315)
 
@@ -91,5 +92,6 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 ## Phase 6: hardening
 - [ ] 31. nc -C partial data, about 100 clients, clients killed abruptly, slow reader + flood, very long lines, empty lines, commands before registration, duplicate nicks, valgrind
 - [ ] 32. Out of fds (`accept` → EMFILE/ENFILE): today the queued connection keeps the listener ready → poll spins at 100% CPU. Fix: `acceptPaused = true` → listener left out of pfds; `disconnectClient` resets it. (Spare-fd trick needs `open()`, not allowed.) Test: `ulimit -n 6` + 3 clients, server CPU time stays flat
+- [ ] 32b. A closing client whose peer never reads keeps its outbuf (and the client) forever: limit how long a closing client may stay
 - [ ] 33. Full irssi flow covering every feature in the subject, plus a second client (nc) in the same channel
 - [ ] 34. Bonus parts only after all of the above passes

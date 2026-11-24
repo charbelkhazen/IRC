@@ -8,9 +8,24 @@
 void Server::handleCap(Client &c, const Message &msg)
 {
 	if (msg.params.empty())
-		appendServerMsgToOutbuf(c, "461", "CAP :Not enough parameters");
+		appendToOutbuf(c, serverMsg(c, "461", "CAP :Not enough parameters"));
 	else if (msg.params[0] == "LS")
-		appendServerMsgToOutbuf(c, "CAP", "LS :");
+		appendToOutbuf(c, serverMsg(c, "CAP", "LS :"));
 	else if (msg.params[0] != "END")
-		appendServerMsgToOutbuf(c, "410", msg.params[0] + " :Invalid CAP command");
+		appendToOutbuf(c, serverMsg(c, "410", msg.params[0] + " :Invalid CAP command"));
+}
+
+// wrong password: 464, then ERROR, then the connection is closed once both are sent
+void Server::handlePass(Client &c, const Message &msg)
+{
+	if (msg.params.empty())
+		appendToOutbuf(c, serverMsg(c, "461", "PASS :Not enough parameters"));
+	else if (msg.params[0] != _password)
+	{
+		appendToOutbuf(c, serverMsg(c, "464", ":Password incorrect"));
+		appendToOutbuf(c, "ERROR :Password incorrect");   // before closing: closing blocks appends
+		c.closing = true;
+	}
+	else
+		c.passOk = true;
 }

@@ -60,6 +60,7 @@ Server::Server(const char *port, const std::string &password)
 	freeaddrinfo(res);
 	_listenfd = fd;
 	_handlers["CAP"] = &Server::handleCap;
+	_handlers["PASS"] = &Server::handlePass;
 	std::cout << "Listening on port " << port << std::endl;
 }
 
@@ -79,7 +80,7 @@ static bool isRetryable(int err)
 }
 
 // one send of whatever fits; the rest stays queued for the next POLLOUT
-// returns false if the connection is dead
+// returns false if the connection is broken
 static bool flushOutbuf(Client &client, int fd)
 {
 	ssize_t n = send(fd, client.outbuf.c_str(), client.outbuf.size(),
@@ -95,19 +96,29 @@ static bool flushOutbuf(Client &client, int fd)
 	return (false); // EPIPE, ECONNRESET...
 }
 
-// appends one IRC line to c.outbuf; the terminator is added here and only here
+// appends one IRC line to c.outbuf; the terminator is added here and only here;
+// a closing client gets nothing more
 void Server::appendToOutbuf(Client &c, const std::string &line)
 {
+	if (c.closing)
+		return;
 	c.outbuf += line + "\r\n";
 }
 
-// appends ":ircserv <command> <target> <text>" to c.outbuf: a numeric or a command
+// connection broken: nothing can be delivered anymore, sweep() removes it this round
+static void drop(Client &c)
+{
+	c.outbuf.clear();
+	c.closing = true;
+}
+
+// builds ":ircserv <command> <target> <text>" (appends nothing): a numeric or a command
 // sent in the server's name; the target is the nick, or * while there is none
-void Server::appendServerMsgToOutbuf(Client &c, const std::string &command,
+std::string Server::serverMsg(const Client &c, const std::string &command,
 	const std::string &text)
 {
 	std::string target = c.nickname.empty() ? "*" : c.nickname;
-	appendToOutbuf(c, ":" SERVER_NAME " " + command + " " + target + " " + text);
+	return (":" SERVER_NAME " " + command + " " + target + " " + text);
 }
 
 // every complete line from a client arrives here: parsed, then answered
@@ -118,7 +129,7 @@ void Server::dispatch(Client &c, const std::string &line)
 		return;                                          // empty line: ignored
 	std::map<std::string, Handler>::iterator it = _handlers.find(msg.command);
 	if (it == _handlers.end())
-		appendServerMsgToOutbuf(c, "421", msg.command + " :Unknown command");
+		appendToOutbuf(c, serverMsg(c, "421", msg.command + " :Unknown command"));
 	else
 		(this->*(it->second))(c, msg);                   // the command's handler
 }
@@ -188,16 +199,16 @@ void Server::disconnectClient(int fd)
 	close(fd);
 }
 
-// removes the clients marked dead this round: "has left", erase, close
+// removes the closing clients with nothing left to send: "has left", erase, close
 void Server::sweep()
 {
-	std::vector<int> dead;                        // collect first: no erasing while iterating
+	std::vector<int> done;                        // collect first: no erasing while iterating
 	for (std::map<int, Client>::iterator it = _clients.begin();
 		it != _clients.end(); ++it)
-		if (it->second.dead)
-			dead.push_back(it->first);
-	for (size_t i = 0; i < dead.size(); i++)
-		disconnectClient(dead[i]);
+		if (it->second.closing && it->second.outbuf.empty())
+			done.push_back(it->first);
+	for (size_t i = 0; i < done.size(); i++)
+		disconnectClient(done[i]);
 }
 
 // rebuilds the poll set from _clients: listener first, POLLOUT only when output is queued
@@ -225,16 +236,18 @@ void Server::handleRead(int fd, Client &c)
 	ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
 	if (n < 0 && isRetryable(errno))
 		return;                                      // spurious wakeup: nothing to read
+	if (n == 0 && c.closing)
+		return;                                      // peer done sending: the ERROR still goes out
 	if (n <= 0)
 	{
 		if (n < 0) std::cerr << "Error: recv failed" << std::endl;
-		c.dead = true;                               // closed by the client, or a real error
+		drop(c);                                     // closed by the client, or a real error
 		return;
 	}
 	debugDump("RECV", buf, n);
 	c.inbuf.append(buf, n);
 	std::string line;
-	while (extractLine(c.inbuf, line))
+	while (!c.closing && extractLine(c.inbuf, line))  // a command may close the client
 	{
 		debugDump("LINE", line.c_str(), line.size());
 		dispatch(c, line);
@@ -254,15 +267,15 @@ void Server::handleEvent(const struct pollfd &p)
 		return;
 	}
 	std::map<int, Client>::iterator it = _clients.find(p.fd);
-	if (it == _clients.end() || it->second.dead)
-		return;                                      // marked dead this round
+	if (it == _clients.end())
+		return;
 	Client &c = it->second;
 	if (p.revents & POLLIN)
 		handleRead(p.fd, c);
 	else if (p.revents & (POLLHUP | POLLERR))
-		c.dead = true;                               // dead without readable data
-	if (!c.dead && (p.revents & POLLOUT) && !flushOutbuf(c, p.fd))
-		c.dead = true;                               // send failed
+		drop(c);                                     // broken without readable data
+	if (!c.outbuf.empty() && (p.revents & POLLOUT) && !flushOutbuf(c, p.fd))
+		drop(c);                                     // send failed
 }
 
 int Server::run()

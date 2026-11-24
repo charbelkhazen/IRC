@@ -28,7 +28,7 @@ private:
 	typedef void (Server::*Handler)(Client &c, const Message &msg);
 
 	int _listenfd;
-	std::string _password;          // unused until PASS (Phase 3)
+	std::string _password;          // checked by PASS
 	std::map<int, Client> _clients; // per-client state, keyed by fd; the truth
 	std::map<std::string, Handler> _handlers; // command -> handler, filled in the constructor
 
@@ -42,11 +42,12 @@ private:
 	void dispatch(Client &c, const std::string &line);
 
 	static void appendToOutbuf(Client &c, const std::string &line);
-	static void appendServerMsgToOutbuf(Client &c, const std::string &command,
+	static std::string serverMsg(const Client &c, const std::string &command,
 		const std::string &text);
 
 	// command handlers (Commands.cpp)
 	void handleCap(Client &c, const Message &msg);
+	void handlePass(Client &c, const Message &msg);
 
 	Server(const Server &);            // not copyable: two copies would close the same fds
 	Server &operator=(const Server &);
