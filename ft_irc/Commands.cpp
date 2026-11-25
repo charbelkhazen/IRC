@@ -81,3 +81,18 @@ void Server::handleNick(Client &c, const Message &msg)
 	else
 		c.nickname = msg.params[0];
 }
+
+// USER <username> <mode> <unused> :<realname>: the two middle params are ignored;
+// sent only once (a second USER gets 462, before or after registration)
+void Server::handleUser(Client &c, const Message &msg)
+{
+	if (!c.username.empty())
+		appendToOutbuf(c, serverMsg(c, "462", ":You may not reregister"));
+	else if (msg.params.size() < 4)                  // only the last param can be empty
+		appendToOutbuf(c, serverMsg(c, "461", "USER :Not enough parameters"));
+	else
+	{
+		c.username = msg.params[0];
+		c.realname = msg.params[3];
+	}
+}

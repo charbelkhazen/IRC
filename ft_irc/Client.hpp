@@ -9,6 +9,8 @@ struct Client
 {
 	Client() : passOk(false), closing(false) {}   // C++98: bool members are not zeroed otherwise
 	std::string nickname;
+	std::string username;          // from USER; used in nick!user@host (step 17)
+	std::string realname;
 	std::string inbuf;
 	std::string outbuf;
 	bool passOk;                   // correct PASS received (required at registration, step 17)

@@ -48,6 +48,7 @@ private:
 	void handleCap(Client &c, const Message &msg);
 	void handlePass(Client &c, const Message &msg);
 	void handleNick(Client &c, const Message &msg);
+	void handleUser(Client &c, const Message &msg);
 	bool nickInUse(const std::string &nick, const Client &self) const;
 
 	Server(const Server &);            // not copyable: two copies would close the same fds

@@ -61,6 +61,7 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["CAP"] = &Server::handleCap;
 	_handlers["PASS"] = &Server::handlePass;
 	_handlers["NICK"] = &Server::handleNick;
+	_handlers["USER"] = &Server::handleUser;
 	std::cout << "Listening on port " << port << std::endl;
 }
 

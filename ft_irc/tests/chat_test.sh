@@ -356,8 +356,25 @@ check "NICK: 9 chars allowed, a nick is freed when its client leaves" "$D/expC" 
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 15 (step 16): USER ----------
+start_server
+connect A 7; connect B 8
+say 7 $'USER\n'; say 7 $'USER bob 0 *\n'           # 461: no params, only 3
+say 7 $'USER :\n'                                  # 461: a single (empty) param
+say 7 $'USER bob 0 * :Bob Smith\n'                 # stored silently
+say 7 $'USER bob 0 * :Again\n'                     # 462: only once
+say 8 $'user ann 0 * :x\n'                         # lowercase command: stored silently
+say 8 $'USER ann 0 * :y\n'                         # 462
+lines ':ircserv 461 * USER :Not enough parameters' ':ircserv 461 * USER :Not enough parameters' \
+	':ircserv 461 * USER :Not enough parameters' ':ircserv 462 * :You may not reregister' > "$D/expA"
+check "USER: 461 when incomplete, stored silently, 462 the second time" "$D/expA" "$D/outA"
+lines ':ircserv 462 * :You may not reregister' > "$D/expB"
+check "USER: lowercase accepted, per-client (B unaffected by A)" "$D/expB" "$D/outB"
+exec 7>&- 8>&-
+kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
-# limited until registration works (step 17): USER still gets 421
+# limited until registration works (step 17): no 001 yet; irssi's "JOIN :" still gets 421
 # run_irssi <password> <server log pattern to wait for>: screen in $D/screen, lines sent in $D/lines
 run_irssi()
 {
@@ -378,8 +395,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent" "$D/expS" "$D/lines"
 	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
-	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect|NICK .*Unknown command|[Nn]ickname' "$D/screen" > "$D/scr"
-	check "irssi: shows the empty capability list, no CAP, PASS or NICK error" "$D/expScr" "$D/scr"
+	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect|NICK .*Unknown command|[Nn]ickname|USER .*Unknown command|reregister|USER :Not enough' "$D/screen" > "$D/scr"
+	check "irssi: shows the empty capability list, no CAP, PASS, NICK or USER error" "$D/expScr" "$D/scr"
 
 	run_irssi bad '^LINE .*"PASS '
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS bad' > "$D/expS"

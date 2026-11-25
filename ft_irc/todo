@@ -1,5 +1,6 @@
 >> did we remove all broadcasts??
 
+
 >> integrate code viewer : gitnexus + gitdiagram both should be incoproated to the flow
 
 >> incorporate nvim into the workflow
@@ -8,7 +9,7 @@
 
 >> Claude usage and difficulty level understand your plan (see gpt)
 
->> build ultimate claude.md
+>> take note of how all commands are parsed for eval
 
 >> Need to nuderstand all the commands used e.g. what is 421, 302...
 
