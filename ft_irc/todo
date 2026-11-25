@@ -1,6 +1,4 @@
->> pending: make tests fast, RST issue
-
->> kernel recv between a usr recv() and close() is not solved (RST instead of FIN)
+>> did we remove all broadcasts??
 
 >> integrate code viewer : gitnexus + gitdiagram both should be incoproated to the flow
 
