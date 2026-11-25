@@ -64,6 +64,7 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["USER"] = &Server::handleUser;
 	_handlers["PING"] = &Server::handlePing;
 	_handlers["QUIT"] = &Server::handleQuit;
+	_handlers["MODE"] = &Server::handleMode;
 	std::cout << "Listening on port " << port << std::endl;
 }
 

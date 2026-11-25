@@ -161,3 +161,51 @@ void Server::handleQuit(Client &c, const Message &msg)
 	appendToOutbuf(c, "ERROR :Closing Link: " + c.host + " (" + reason + ")");
 	c.closing = true;
 }
+
+// user modes: only i exists; the actual changes are echoed back, an unknown letter gets
+// one 501 ("+i" when already invisible changes nothing, so nothing is echoed)
+void Server::applyUserModes(Client &c, const std::string &modes)
+{
+	bool add = true;
+	bool unknown = false;
+	char lastSign = 0;
+	std::string applied;
+	for (std::string::size_type i = 0; i < modes.size(); i++)
+	{
+		if (modes[i] == '+' || modes[i] == '-')
+			add = (modes[i] == '+');
+		else if (modes[i] != 'i')
+			unknown = true;
+		else if (c.invisible != add)
+		{
+			c.invisible = add;
+			char sign = add ? '+' : '-';
+			if (sign != lastSign)                // "+i-i" style: a sign only when it changes
+				applied += sign;
+			lastSign = sign;
+			applied += 'i';
+		}
+	}
+	if (!applied.empty())
+		appendToOutbuf(c, ":" + userPrefix(c) + " MODE " + c.nickname + " :" + applied);
+	if (unknown)
+		appendToOutbuf(c, serverMsg(c, "501", ":Unknown MODE flag"));
+}
+
+// MODE <nick> [modes]: own user modes (query -> 221, change -> applyUserModes);
+// channel modes come in Phase 5 (no channel exists yet -> 403)
+void Server::handleMode(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+		appendToOutbuf(c, serverMsg(c, "461", "MODE :Not enough parameters"));
+	else if (msg.params[0][0] == '#' || msg.params[0][0] == '&')
+		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
+	else if (nickInUse(msg.params[0], c))            // another client's nick (self is skipped)
+		appendToOutbuf(c, serverMsg(c, "502", ":Cant change mode for other users"));
+	else if (!sameNick(msg.params[0], c.nickname))
+		appendToOutbuf(c, serverMsg(c, "401", msg.params[0] + " :No such nick/channel"));
+	else if (msg.params.size() < 2)
+		appendToOutbuf(c, serverMsg(c, "221", c.invisible ? "+i" : "+"));
+	else
+		applyUserModes(c, msg.params[1]);
+}

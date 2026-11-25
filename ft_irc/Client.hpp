@@ -7,7 +7,7 @@
 // outbuf holds bytes queued for this client but not yet accepted by the kernel
 struct Client
 {
-	Client() : passOk(false), capPending(false), registered(false), closing(false) {}   // C++98: bools are not zeroed otherwise
+	Client() : passOk(false), capPending(false), registered(false), invisible(false), closing(false) {}   // C++98: bools are not zeroed otherwise
 	std::string nickname;
 	std::string username;          // from USER; used in nick!user@host
 	std::string realname;
@@ -17,6 +17,7 @@ struct Client
 	bool passOk;                   // correct PASS received (required at registration)
 	bool capPending;               // CAP LS received: registration waits for CAP END
 	bool registered;               // 001 sent
+	bool invisible;                // user mode +i
 	bool closing;                  // no more commands handled; removed by Server::sweep() once outbuf is empty
 	// later: channels...
 };

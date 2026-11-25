@@ -70,9 +70,9 @@ Makefile            + -MMD -MP header dependencies                         (step
 - [x] 16. `USER <user> <mode> <unused> :<realname>`: < 4 params → 461; a second USER → 462 (before or after registration); stores username + realname, middle params ignored
 - [x] 17. Registered once it has a nickname, a username and no CAP negotiation in progress (`tryRegister` after NICK, USER, CAP END): correct PASS → 001–004 + 422, sent only to the client; no PASS → 464 `Password required` + ERROR + closing (`rejectPassword`, shared with a wrong PASS). Before registration only CAP/PASS/NICK/USER/PING/QUIT, anything else → 451. After it: PASS/USER → 462, NICK → `:old!user@host NICK new` (`userPrefix`, host from accept). irssi's `JOIN :` gets 451, not displayed by irssi
 - [x] 18. `PING <token>` → `:ircserv PONG ircserv :<token>` (also before registration), no token → 409; `QUIT [:reason]` → `ERROR :Closing Link: <host> (Quit: <reason>)` (or `Client Quit`), then closing. Telling channel peers (QUIT, or a client lost without QUIT) → step 21
-- [ ] 19. `MODE <yournick> +i` (irssi sends it right after 001; today it shows "MODE Unknown command") → 221 or ignore (not 421)
+- [x] 19. `MODE <nick> [modes]` (own user modes): 461, 221 query, `+i`/`-i` echoed as `:nick!user@host MODE nick :+i` only when it changes something, other letters → 501, another user → 502, unknown nick → 401, `#channel` → 403 until Phase 5 (handler created here)
 
-Done when: irssi connects with the password and shows no errors; `nc -C` registration works by hand.
+Done when: irssi connects with the password and shows no errors; `nc -C` registration works by hand. ✓ (test 11: irssi shows 001 and no error; test 16: nc registration)
 
 ## Phase 4: channels and messages
 - [ ] 20. Channel: `name, members set<int>, ops set<int>, invited set<int>, topic, key, limit, inviteOnly, topicRestricted`; `broadcast(clients, msg, excludefd)`

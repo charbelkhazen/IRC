@@ -429,9 +429,35 @@ check "QUIT: the other clients receive nothing" "$D/expB" "$D/outB"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 18 (step 19): MODE for users ----------
+start_server
+connect A 7; connect B 8
+say 7 $'MODE bob +i\n'                            # 451 before registration
+say 7 $'PASS pw\n'; say 7 $'NICK bob\n'; say 7 $'USER bob 0 * :B\n'
+say 8 $'PASS pw\n'; say 8 $'NICK ann\n'; say 8 $'USER ann 0 * :A\n'
+say 7 $'MODE\n'                                   # 461
+say 7 $'MODE bob\n'                               # 221: no modes
+say 7 $'MODE bob +i\n'; say 7 $'MODE bob +i\n'    # echoed once: the second changes nothing
+say 7 $'MODE bob\n'                               # 221 +i
+say 7 $'mode BOB -i\n'                            # case-insensitive nick
+say 7 $'MODE bob +x\n'                            # 501
+say 7 $'MODE bob +ix\n'                           # i applied, x -> 501
+say 7 $'MODE ann +i\n'; say 7 $'MODE ghost\n'; say 7 $'MODE #chan\n'   # 502, 401, 403
+{ lines "$(e451 MODE)"; welcome bob bob; lines ':ircserv 461 bob MODE :Not enough parameters' \
+	':ircserv 221 bob +' ':bob!bob@127.0.0.1 MODE bob :+i' ':ircserv 221 bob +i' \
+	':bob!bob@127.0.0.1 MODE bob :-i' ':ircserv 501 bob :Unknown MODE flag' \
+	':bob!bob@127.0.0.1 MODE bob :+i' ':ircserv 501 bob :Unknown MODE flag' \
+	':ircserv 502 bob :Cant change mode for other users' ':ircserv 401 bob ghost :No such nick/channel' \
+	':ircserv 403 bob #chan :No such channel'; } > "$D/expA"
+check "MODE: 221 query, +i/-i echoed only on change, 501, 502, 401, 403" "$D/expA" "$D/outA"
+welcome ann ann > "$D/expB"
+check "MODE: another user's modes are untouched, nothing sent to them" "$D/expB" "$D/outB"
+exec 7>&- 8>&-
+kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
-# its "MODE bob +i" after registration still gets 421 until step 19
+# its "MODE bob +i" after registration is accepted (step 19)
 # run_irssi <password> <server log pattern to wait for> [quit reason]: screen in $D/screen,
 # lines sent in $D/lines
 run_irssi()
@@ -460,8 +486,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"
-	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password (incorrect|required)|NICK .*Unknown command|[Nn]ickname|USER .*Unknown command|reregister|USER :Not enough|not registered' "$D/screen" > "$D/scr"
-	check "irssi: registered (001 shown), no CAP, PASS, NICK, USER or 451 error" "$D/expScr" "$D/scr"
+	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|Unknown command|Invalid CAP command|Not enough parameters|Password (incorrect|required)|[Nn]ickname|reregister|not registered|Unknown MODE flag' "$D/screen" > "$D/scr"
+	check "irssi: registered (001 shown), no error at all (Phase 3 done)" "$D/expScr" "$D/scr"
 
 	run_irssi bad '^LINE .*"PASS '
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS bad' > "$D/expS"

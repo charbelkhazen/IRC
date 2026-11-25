@@ -51,6 +51,8 @@ private:
 	void handleUser(Client &c, const Message &msg);
 	void handlePing(Client &c, const Message &msg);
 	void handleQuit(Client &c, const Message &msg);
+	void handleMode(Client &c, const Message &msg);
+	static void applyUserModes(Client &c, const std::string &modes);
 	bool nickInUse(const std::string &nick, const Client &self) const;
 	void tryRegister(Client &c);
 	static void rejectPassword(Client &c, const std::string &reason);
