@@ -1,6 +1,8 @@
 #include "Server.hpp"
 #include "Message.hpp"
 
+#include <cctype>
+
 // one handler per command, registered in _handlers by the constructor
 
 // capability negotiation: no IRCv3 capability is offered, so LS gets an empty
@@ -28,4 +30,54 @@ void Server::handlePass(Client &c, const Message &msg)
 	}
 	else
 		c.passOk = true;
+}
+
+// RFC 2812: a letter or special first, then letters, digits, specials or '-'; 9 chars max
+static bool isValidNick(const std::string &n)
+{
+	const std::string special = "[]\\`_^{|}";
+	if (n.empty() || n.size() > 9
+		|| (!std::isalpha(static_cast<unsigned char>(n[0]))
+			&& special.find(n[0]) == std::string::npos))
+		return (false);
+	for (std::string::size_type i = 1; i < n.size(); i++)
+		if (!std::isalnum(static_cast<unsigned char>(n[i]))
+			&& special.find(n[i]) == std::string::npos && n[i] != '-')
+			return (false);
+	return (true);
+}
+
+// ASCII case-insensitive equality: bob and BOB are the same nickname
+static bool sameNick(const std::string &a, const std::string &b)
+{
+	if (a.size() != b.size())
+		return (false);
+	for (std::string::size_type i = 0; i < a.size(); i++)
+		if (std::toupper(static_cast<unsigned char>(a[i]))
+			!= std::toupper(static_cast<unsigned char>(b[i])))
+			return (false);
+	return (true);
+}
+
+// true if another client already uses nick
+bool Server::nickInUse(const std::string &nick, const Client &self) const
+{
+	for (std::map<int, Client>::const_iterator it = _clients.begin();
+		it != _clients.end(); ++it)
+		if (&it->second != &self && sameNick(it->second.nickname, nick))
+			return (true);
+	return (false);
+}
+
+// 431 no nick, 432 invalid, 433 taken by someone else; otherwise set (silent before registration)
+void Server::handleNick(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+		appendToOutbuf(c, serverMsg(c, "431", ":No nickname given"));
+	else if (!isValidNick(msg.params[0]))
+		appendToOutbuf(c, serverMsg(c, "432", msg.params[0] + " :Erroneous nickname"));
+	else if (nickInUse(msg.params[0], c))
+		appendToOutbuf(c, serverMsg(c, "433", msg.params[0] + " :Nickname is already in use"));
+	else
+		c.nickname = msg.params[0];
 }

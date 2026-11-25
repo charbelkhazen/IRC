@@ -22,8 +22,15 @@ wait_until()
 	for i in $(seq 1 40); do "$@" && return 0; sleep 0.05; done
 	return 1
 }
+wait_long() # same, at most ~6 s: valgrind start-up and exit (leak check) are slow
+{
+	local i
+	for i in $(seq 1 120); do "$@" && return 0; sleep 0.05; done
+	return 1
+}
 socks() { ls -l "/proc/$SRV/fd" 2>/dev/null | grep -c socket; }   # sockets the server holds
 socks_is() { [ "$(socks)" = "$1" ]; }
+socks_above() { [ "$(socks)" -gt "$1" ]; }
 dead() { ! kill -0 "$1" 2>/dev/null; }
 recvs() { grep -c '^RECV' "$D/server.log"; }                        # recv calls logged by the server
 recvs_above() { [ "$(recvs)" -gt "$1" ]; }
@@ -49,12 +56,13 @@ start_server() # [ulimit -n]
 # default nc -C (sends \r\n); "plain" sends bare \n
 connect()
 {
-	local crlf=-C; [ "$3" = plain ] && crlf=
+	local crlf=-C n; [ "$3" = plain ] && crlf=
+	n=$(socks)
 	mkfifo "$D/in$1"
 	nc $crlf 127.0.0.1 "$PORT" < "$D/in$1" > "$D/out$1" &
 	eval "PID_$1=$!"; PIDS+=("$!")
 	eval "exec $2>\"$D/in$1\""
-	wait_until test -s "$D/out$1"                 # its Welcome line arrived (none if accept failed)
+	wait_until socks_above "$n"                   # the server accepted it (never, if accept failed)
 }
 
 say() # say <fd> <bytes>: send, then wait until the server has received it (keeps order and pieces)
@@ -78,12 +86,11 @@ say 9 'com'; say 9 'man'; say 9 $'d\n'          # subject partial-data test
 kill "$PID_C"; wait_until socks_is 3               # C disconnects: listener + A + B left
 say 7 $'after C left\n'
 
-lines 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
-	"$(e421 Client4 HELLO)" 'Client6 has left' "$(e421 Client4 AFTER)" > "$D/expA"
-lines 'Welcome, Client5' 'Client6 has joined' "$(e421 Client5 HELLO)" 'Client6 has left' > "$D/expB"
-lines 'Welcome, Client6' "$(e421 Client6 COMMAND)" > "$D/expC"
-check "A: own 421s and notifications, nothing relayed" "$D/expA" "$D/outA"
-check "B: own 421 and notifications, nothing relayed" "$D/expB" "$D/outB"
+lines "$(e421 '*' HELLO)" "$(e421 '*' AFTER)" > "$D/expA"       # no nickname yet: target *
+lines "$(e421 '*' HELLO)" > "$D/expB"
+lines "$(e421 '*' COMMAND)" > "$D/expC"
+check "A: own 421s only, nothing relayed, no join/leave notices" "$D/expA" "$D/outA"
+check "B: own 421 only, nothing relayed, no join/leave notices" "$D/expB" "$D/outB"
 check "C: partial line rebuilt, answered as COMMAND" "$D/expC" "$D/outC"
 
 # server side: lines reassembled exactly as sent, in order, \r\n stripped
@@ -103,8 +110,8 @@ say 8 $'hi A\n'
 kill -0 "$SRV" 2>/dev/null && alive=yes || alive=no
 printf 'yes\n' > "$D/expAlive"; printf '%s\n' "$alive" > "$D/alive"
 check "server survives failed accept" "$D/expAlive" "$D/alive"
-lines 'Welcome, Client4' 'Client5 has joined' "$(e421 Client4 HI)" > "$D/expA"
-lines 'Welcome, Client5' "$(e421 Client5 HI)" > "$D/expB"
+lines "$(e421 '*' HI)" > "$D/expA"
+lines "$(e421 '*' HI)" > "$D/expB"
 check "A unaffected, no ghost client" "$D/expA" "$D/outA"
 check "B unaffected, no ghost client" "$D/expB" "$D/outB"
 : > "$D/empty"
@@ -129,9 +136,9 @@ kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"
 # valgrind --track-fds lists the fds still open at exit: only 0,1,2 means cleanup ran
 for SIG in INT QUIT; do
 	valgrind --track-fds=yes --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
-	SRV=$!; PIDS+=("$SRV"); wait_until grep -q '^Listening' "$D/server.log"
+	SRV=$!; PIDS+=("$SRV"); wait_long grep -q '^Listening' "$D/server.log"
 	connect A 7; connect B 8
-	kill -"$SIG" "$SRV"; wait_until dead "$SRV"   # server is waiting in poll -> EINTR
+	kill -"$SIG" "$SRV"; wait_long dead "$SRV"    # server is waiting in poll -> EINTR
 	if kill -0 "$SRV" 2>/dev/null; then st=running; else wait "$SRV"; st="exit $?"; fi
 	printf 'exit 0\n' > "$D/expExit"; printf '%s\n' "$st" > "$D/exit"
 	check "SIG$SIG: server exits with 0" "$D/expExit" "$D/exit"
@@ -154,9 +161,8 @@ say 7 $'\n'
 say 7 "$(rep Z 800)"$'\n'                         # complete line > 510 in one recv
 say 7 $'hi\n'
 say 8 $'still there\n'                            # A stayed connected
-lines 'Welcome, Client4' 'Client5 has joined' \
-	"$(e421 Client4 "$(rep X 510)")" "$(e421 Client4 "$(rep Z 510)")" "$(e421 Client4 HI)" > "$D/expA"
-lines 'Welcome, Client5' "$(e421 Client5 BARE)" "$(e421 Client5 STILL)" > "$D/expB"
+lines "$(e421 '*' "$(rep X 510)")" "$(e421 '*' "$(rep Z 510)")" "$(e421 '*' HI)" > "$D/expA"
+lines "$(e421 '*' BARE)" "$(e421 '*' STILL)" > "$D/expB"
 check "overlong lines cut at 510, sender stays connected" "$D/expA" "$D/outA"
 check "bare \n understood, reply ends with \r\n" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
@@ -178,16 +184,14 @@ kill "$SRV" "$PID_A" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 # ---------- test 7 (step 8): clients removed after the round, no invalid memory access ----------
 # a client is marked dead mid-round and removed by sweep(); valgrind must report 0 errors
 valgrind --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
-SRV=$!; PIDS+=("$SRV"); wait_until grep -q '^Listening' "$D/server.log"
+SRV=$!; PIDS+=("$SRV"); wait_long grep -q '^Listening' "$D/server.log"
 connect A 7
 printf 'last words\n' | timeout 5 nc -C -N 127.0.0.1 "$PORT" > /dev/null   # a line and the close together
 wait_until socks_is 2                                                        # listener + A
 connect C 9; kill "$PID_C"; wait_until socks_is 2                            # abrupt close; reuses fd 6
 kill -INT "$SRV"; wait "$SRV" 2>/dev/null
-# fds shift by one under valgrind (its log file is fd 3): A is Client5
-lines 'Welcome, Client5' 'Client6 has joined' 'Client6 has left' \
-	'Client6 has joined' 'Client6 has left' > "$D/expA"
-check "peer closing mid-round: only join/leave reach A" "$D/expA" "$D/outA"
+: > "$D/expA"
+check "peers closing mid-round: A receives nothing" "$D/expA" "$D/outA"
 printf 'ERROR SUMMARY: 0 errors\n' > "$D/expVg"
 grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log" > "$D/vg"
 check "disconnects mid-round: no invalid memory access" "$D/expVg" "$D/vg"
@@ -214,16 +218,15 @@ say 7 $':alice NICKX bob\n'                        # prefix skipped, the command
 say 7 $'PRIVMSG #c :hi there\n'                    # params and trailing don't reach the reply
 say 7 $'001 me\n'                                  # a numeric from a client is just unknown
 say 7 'fo'; say 7 $'o2\n'                          # split across two packets
-lines 'Welcome, Client4' 'Client5 has joined' \
-	"$(e421 Client4 HELLO)" "$(e421 Client4 FOO)" "$(e421 Client4 BAR)" "$(e421 Client4 BAZ)" \
-	"$(e421 Client4 NICKX)" "$(e421 Client4 PRIVMSG)" "$(e421 Client4 001)" "$(e421 Client4 FOO2)" > "$D/expA"
+lines "$(e421 '*' HELLO)" "$(e421 '*' FOO)" "$(e421 '*' BAR)" "$(e421 '*' BAZ)" \
+	"$(e421 '*' NICKX)" "$(e421 '*' PRIVMSG)" "$(e421 '*' 001)" "$(e421 '*' FOO2)" > "$D/expA"
 check "every command answered with 421, empty lines ignored" "$D/expA" "$D/outA"
-lines 'Welcome, Client5' > "$D/expB"
+: > "$D/expB"
 check "commands are never relayed to other clients" "$D/expB" "$D/outB"
 connect C 9                                        # fresh client: its output holds only the burst
 burst=; for i in $(seq 1 300); do burst+="c$i"$'\n'; done
 say 9 "$burst"                                     # 300 commands in one write
-{ lines 'Welcome, Client6'; for i in $(seq 1 300); do lines "$(e421 Client6 "C$i")"; done; } > "$D/expC"
+for i in $(seq 1 300); do lines "$(e421 '*' "C$i")"; done > "$D/expC"
 check "300 commands in one write: 300 replies, in order" "$D/expC" "$D/outC"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
@@ -239,13 +242,12 @@ say 7 $'CAP\n'                                    # missing subcommand
 say 7 $'CAP FOO bar\n'                            # unknown subcommand
 say 7 $'CAP end\n'; say 7 $'CAP ls\n'             # subcommands are case-sensitive
 say 7 $'NOTCAP LS\n'                              # unknown commands still get 421
-lines 'Welcome, Client4' 'Client5 has joined' \
-	':ircserv CAP Client4 LS :' ':ircserv CAP Client4 LS :' ':ircserv CAP Client4 LS :' \
-	':ircserv 461 Client4 CAP :Not enough parameters' ':ircserv 410 Client4 FOO :Invalid CAP command' \
-	':ircserv 410 Client4 end :Invalid CAP command' ':ircserv 410 Client4 ls :Invalid CAP command' \
-	"$(e421 Client4 NOTCAP)" > "$D/expA"
+lines ':ircserv CAP * LS :' ':ircserv CAP * LS :' ':ircserv CAP * LS :' \
+	':ircserv 461 * CAP :Not enough parameters' ':ircserv 410 * FOO :Invalid CAP command' \
+	':ircserv 410 * end :Invalid CAP command' ':ircserv 410 * ls :Invalid CAP command' \
+	"$(e421 '*' NOTCAP)" > "$D/expA"
 check "CAP: LS answered, END silent, errors 461/410, others 421" "$D/expA" "$D/outA"
-lines 'Welcome, Client5' > "$D/expB"
+: > "$D/expB"
 check "CAP is never relayed to other clients" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
@@ -261,19 +263,18 @@ say 7 $'PASS PW\n'; wait_until socks_is $((before - 1))   # case-sensitive: wron
 after=$(socks)
 say 9 'PASS wro'                                   # split: the line completes in the next piece,
 say 9 $'ng\r\nCAP LS\r\n'                         #   which also carries the CAP (read in one recv)
-lines 'Welcome, Client4' 'Client5 has joined' 'Client6 has joined' \
-	':ircserv 461 Client4 PASS :Not enough parameters' ':ircserv CAP Client4 LS :' \
-	':ircserv 464 Client4 :Password incorrect' 'ERROR :Password incorrect' > "$D/expA"
+lines ':ircserv 461 * PASS :Not enough parameters' ':ircserv CAP * LS :' \
+	':ircserv 464 * :Password incorrect' 'ERROR :Password incorrect' > "$D/expA"
 check "PASS: 461, silent when correct, 464 + ERROR when wrong" "$D/expA" "$D/outA"
 printf 'sockets: 4 -> 3\n' > "$D/expSock"; printf 'sockets: %s -> %s\n' "$before" "$after" > "$D/sock"
 check "PASS wrong: the server closes the connection after the ERROR" "$D/expSock" "$D/sock"
 sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -iE '^(PASS|CAP)' > "$D/lines"
 printf '%s\n' 'PASS' 'PASS pw' 'PASS :pw' 'pass pw' 'CAP LS' 'PASS PW' 'PASS wrong' > "$D/expS"
 check "PASS wrong: the server handles nothing after it (LINE log)" "$D/expS" "$D/lines"
-lines 'Welcome, Client6' 'Client4 has left' ':ircserv 464 Client6 :Password incorrect' 'ERROR :Password incorrect' > "$D/expC"
+lines ':ircserv 464 * :Password incorrect' 'ERROR :Password incorrect' > "$D/expC"
 check "PASS wrong split + CAP: exactly 464 + ERROR, the CAP ignored" "$D/expC" "$D/outC"
-lines 'Welcome, Client5' 'Client6 has joined' 'Client4 has left' 'Client6 has left' > "$D/expB"
-check "PASS wrong: the others see the client leave, nothing else" "$D/expB" "$D/outB"
+: > "$D/expB"
+check "PASS wrong: the others receive nothing" "$D/expB" "$D/outB"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
@@ -285,9 +286,9 @@ kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"
 start_server
 lost=0
 for i in $(seq 1 20); do
-	mkfifo "$D/inR"
+	mkfifo "$D/inR"; n=$(socks)
 	nc -C 127.0.0.1 "$PORT" < "$D/inR" > "$D/outR" & PR=$!
-	exec 6> "$D/inR"; wait_until test -s "$D/outR"              # connected: Welcome arrived
+	exec 6> "$D/inR"; wait_until socks_above "$n"               # connected: the server accepted it
 	printf 'PASS wrong\nCAP LS\n' >&6
 	wait_until grep -q '^ERROR :Password incorrect' "$D/outR" || lost=$((lost + 1))
 	exec 6>&-; kill "$PR" 2>/dev/null; wait "$PR" 2>/dev/null; rm -f "$D/inR"
@@ -301,7 +302,7 @@ if command -v python3 > /dev/null; then
 	# PASS bad and the client's FIN arrive together: the closing client still gets its ERROR
 	start_server
 	timeout 5 python3 -I tests/raw_client.py "$PORT" half-close > "$D/outH"
-	lines 'Welcome, Client4' ':ircserv 464 Client4 :Password incorrect' 'ERROR :Password incorrect' > "$D/expH"
+	lines ':ircserv 464 * :Password incorrect' 'ERROR :Password incorrect' > "$D/expH"
 	check "PASS wrong then half-close: 464 + ERROR still delivered" "$D/expH" "$D/outH"
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
 	# a broken connection is removed even with output still queued (drop() empties the outbuf)
@@ -319,21 +320,44 @@ fi
 
 # ---------- test 13 (step 14): wrong PASS under valgrind ----------
 valgrind --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
-SRV=$!; PIDS+=("$SRV"); wait_until grep -q '^Listening' "$D/server.log"
+SRV=$!; PIDS+=("$SRV"); wait_long grep -q '^Listening' "$D/server.log"
 connect A 7; connect B 8
 say 7 $'PASS bad\nCAP LS\n'; wait_until socks_is 2   # closing path: flush, then removal by sweep()
+printf 'sockets: 2\n' > "$D/expSock"; printf 'sockets: %s\n' "$(socks)" > "$D/sock"
 kill -INT "$SRV"; wait "$SRV" 2>/dev/null
-# fds shift by one under valgrind: A is Client5, B is Client6
-lines 'Welcome, Client6' 'Client5 has left' > "$D/expB"
-check "PASS wrong under valgrind: client removed" "$D/expB" "$D/outB"
+check "PASS wrong under valgrind: client removed (listener + B left)" "$D/expSock" "$D/sock"
 printf 'ERROR SUMMARY: 0 errors\n' > "$D/expVg"
 grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log" > "$D/vg"
 check "PASS wrong: no invalid memory access" "$D/expVg" "$D/vg"
 exec 7>&- 8>&-
 kill "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 14 (step 15): NICK ----------
+start_server
+connect A 7; connect B 8; connect C 9
+say 7 $'CAP LS\n'                                  # no nickname yet: target *
+say 7 $'NICK\n'; say 7 $'NICK :\n'                  # 431
+say 7 $'NICK 1bob\n'; say 7 $'NICK b@d\n'; say 7 $'NICK abcdefghij\n'   # 432: first char, bad char, 10 chars
+say 7 $'NICK bob\n'; say 7 $'CAP LS\n'             # set silently; the target is now bob
+say 8 $'NICK BOB\n'                                # 433: taken, case-insensitive
+say 7 $'NICK bob\n'; say 7 $'NICK Bob\n'; say 7 $'CAP LS\n'   # own nick again / new case: allowed
+say 8 $'nick [x]-_^\n'; say 8 $'CAP LS\n'          # specials and '-' allowed
+say 9 $'NICK abcdefghi\n'; say 9 $'CAP LS\n'       # 9 chars: allowed
+lines ':ircserv CAP * LS :' ':ircserv 431 * :No nickname given' ':ircserv 431 * :No nickname given' \
+	':ircserv 432 * 1bob :Erroneous nickname' ':ircserv 432 * b@d :Erroneous nickname' \
+	':ircserv 432 * abcdefghij :Erroneous nickname' ':ircserv CAP bob LS :' ':ircserv CAP Bob LS :' > "$D/expA"
+check "NICK: 431, 432, set silently, own nick and new case allowed" "$D/expA" "$D/outA"
+lines ':ircserv 433 * BOB :Nickname is already in use' ':ircserv CAP [x]-_^ LS :' > "$D/expB"
+check "NICK: 433 when taken (case-insensitive), specials allowed" "$D/expB" "$D/outB"
+kill "$PID_A"; wait_until socks_is 3               # A leaves: Bob is free again
+say 9 $'NICK BOB\n'; say 9 $'CAP LS\n'
+lines ':ircserv CAP abcdefghi LS :' ':ircserv CAP BOB LS :' > "$D/expC"
+check "NICK: 9 chars allowed, a nick is freed when its client leaves" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
-# limited until registration works (step 17): NICK/USER still get 421
+# limited until registration works (step 17): USER still gets 421
 # run_irssi <password> <server log pattern to wait for>: screen in $D/screen, lines sent in $D/lines
 run_irssi()
 {
@@ -354,8 +378,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent" "$D/expS" "$D/lines"
 	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
-	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect' "$D/screen" > "$D/scr"
-	check "irssi: shows the empty capability list, no CAP or PASS error" "$D/expScr" "$D/scr"
+	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect|NICK .*Unknown command|[Nn]ickname' "$D/screen" > "$D/scr"
+	check "irssi: shows the empty capability list, no CAP, PASS or NICK error" "$D/expScr" "$D/scr"
 
 	run_irssi bad '^LINE .*"PASS '
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS bad' > "$D/expS"

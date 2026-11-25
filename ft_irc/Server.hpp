@@ -38,7 +38,6 @@ private:
 	void buildPollSet(std::vector<struct pollfd> &pfds) const;
 	void handleEvent(const struct pollfd &p);
 	void handleRead(int fd, Client &c);
-	void broadcast(int senderfd, const std::string &line);
 	void dispatch(Client &c, const std::string &line);
 
 	static void appendToOutbuf(Client &c, const std::string &line);
@@ -48,6 +47,8 @@ private:
 	// command handlers (Commands.cpp)
 	void handleCap(Client &c, const Message &msg);
 	void handlePass(Client &c, const Message &msg);
+	void handleNick(Client &c, const Message &msg);
+	bool nickInUse(const std::string &nick, const Client &self) const;
 
 	Server(const Server &);            // not copyable: two copies would close the same fds
 	Server &operator=(const Server &);

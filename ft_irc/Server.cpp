@@ -10,7 +10,6 @@
 #include <unistd.h>
 #include <cerrno>
 #include <poll.h>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 #include <fcntl.h>
@@ -61,6 +60,7 @@ Server::Server(const char *port, const std::string &password)
 	_listenfd = fd;
 	_handlers["CAP"] = &Server::handleCap;
 	_handlers["PASS"] = &Server::handlePass;
+	_handlers["NICK"] = &Server::handleNick;
 	std::cout << "Listening on port " << port << std::endl;
 }
 
@@ -134,18 +134,6 @@ void Server::dispatch(Client &c, const std::string &line)
 		(this->*(it->second))(c, msg);                   // the command's handler
 }
 
-// queues a line (without terminator) for every client except senderfd;
-// senderfd = -1 excludes none
-void Server::broadcast(int senderfd, const std::string &line)
-{
-	for (std::map<int, Client>::iterator it = _clients.begin();
-		it != _clients.end(); ++it)
-	{
-		if (it->first == senderfd) continue;
-		appendToOutbuf(it->second, line);
-	}
-}
-
 // accepts a pending connection on the listener and registers its per-client state;
 // pfds is derived from _clients, so it is not touched here
 void Server::acceptClient()
@@ -160,14 +148,7 @@ void Server::acceptClient()
 		close(clientfd);                          // never keep a blocking client fd
 		return;
 	}
-
-	std::ostringstream oss;
-	oss << "Client" << clientfd;
-	Client &client = _clients[clientfd];
-	client.nickname = oss.str();
-
-	appendToOutbuf(client, "Welcome, " + client.nickname);  // reply to the joiner
-	broadcast(clientfd, client.nickname + " has joined"); // notify the others
+	_clients[clientfd];                           // no nickname yet; nobody is told (IRC)
 }
 
 // pops the first complete line out of inbuf into line, without its \r\n or \n
@@ -193,13 +174,11 @@ void Server::disconnectClient(int fd)
 	std::map<int, Client>::iterator it = _clients.find(fd);
 	if (it == _clients.end())
 		return;
-
-	broadcast(fd, it->second.nickname + " has left");
 	_clients.erase(it);
 	close(fd);
 }
 
-// removes the closing clients with nothing left to send: "has left", erase, close
+// removes the closing clients with nothing left to send: erase, close
 void Server::sweep()
 {
 	std::vector<int> done;                        // collect first: no erasing while iterating
