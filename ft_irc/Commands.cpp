@@ -142,3 +142,22 @@ void Server::handleUser(Client &c, const Message &msg)
 		tryRegister(c);
 	}
 }
+
+// PING <token> -> PONG with the same token (also before registration); the first
+// PONG param is the server name, not the client's nick, so no serverMsg here
+void Server::handlePing(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+		appendToOutbuf(c, serverMsg(c, "409", ":No origin specified"));
+	else
+		appendToOutbuf(c, ":" SERVER_NAME " PONG " SERVER_NAME " :" + msg.params[0]);
+}
+
+// QUIT [:reason] -> ERROR, then the connection is closed once it is sent
+// (channel peers are told in step 21)
+void Server::handleQuit(Client &c, const Message &msg)
+{
+	std::string reason = msg.params.empty() ? "Client Quit" : "Quit: " + msg.params[0];
+	appendToOutbuf(c, "ERROR :Closing Link: " + c.host + " (" + reason + ")");
+	c.closing = true;
+}

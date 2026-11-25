@@ -404,10 +404,36 @@ check "PASS after NICK + USER: too late, 464 Password required" "$D/expE" "$D/ou
 exec 7>&- 8>&- 9>&- 5>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_E" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out* "$D/beforeEnd"
 
+# ---------- test 17 (step 18): PING and QUIT ----------
+start_server
+connect A 7; connect B 8; connect C 9 plain        # C: plain nc, one write = one piece
+say 7 $'PING abc\n'; say 7 $'PING :hello world\n'; say 7 $'PING\n'   # allowed before registration
+say 8 $'PASS pw\n'; say 8 $'NICK bob\n'; say 8 $'USER bob 0 * :B\n'; say 8 $'PING x\n'
+lines ':ircserv PONG ircserv :abc' ':ircserv PONG ircserv :hello world' ':ircserv 409 * :No origin specified' > "$D/expA"
+check "PING: PONG with the same token before registration, 409 without one" "$D/expA" "$D/outA"
+{ welcome bob bob; lines ':ircserv PONG ircserv :x'; } > "$D/expB"
+check "PING after registration: PONG" "$D/expB" "$D/outB"
+before=$(socks)
+say 9 $'QUIT :bye\r\nFOO\r\n'; wait_until socks_is $((before - 1))   # one piece: FOO read, ignored
+after=$(socks)
+lines 'ERROR :Closing Link: 127.0.0.1 (Quit: bye)' > "$D/expC"
+check "QUIT: ERROR with the reason, lines after it ignored" "$D/expC" "$D/outC"
+printf 'sockets: %s\n' "$((before - 1))" > "$D/expSock"; printf 'sockets: %s\n' "$after" > "$D/sock"
+check "QUIT: the server closes the connection" "$D/expSock" "$D/sock"
+say 7 $'QUIT\n'; wait_until socks_is $((before - 2))
+lines ':ircserv PONG ircserv :abc' ':ircserv PONG ircserv :hello world' ':ircserv 409 * :No origin specified' \
+	'ERROR :Closing Link: 127.0.0.1 (Client Quit)' > "$D/expA"
+check "QUIT without a reason (and before registration): Client Quit" "$D/expA" "$D/outA"
+{ welcome bob bob; lines ':ircserv PONG ircserv :x'; } > "$D/expB"
+check "QUIT: the other clients receive nothing" "$D/expB" "$D/outB"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration still gets 421 until step 19
-# run_irssi <password> <server log pattern to wait for>: screen in $D/screen, lines sent in $D/lines
+# run_irssi <password> <server log pattern to wait for> [quit reason]: screen in $D/screen,
+# lines sent in $D/lines
 run_irssi()
 {
 	start_server
@@ -417,15 +443,22 @@ run_irssi()
 	for i in $(seq 1 50); do grep -q "$2" "$D/server.log" && break; sleep 0.1; done
 	sleep 0.5
 	tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screen"
-	tmux -L "$TMUX_SOCK" kill-server
+	if [ -n "$3" ]; then                           # then /quit <reason>: irssi exits, the server closes
+		tmux -L "$TMUX_SOCK" send-keys "/quit $3" Enter
+		wait_until socks_is 1
+		printf 'sockets: %s\n' "$(socks)" > "$D/quitSock"
+	fi
+	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER) ' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT) ' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
-	run_irssi pw '^LINE .*"USER '
+	run_irssi pw '^LINE .*"USER ' bye
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
-	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
-	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent" "$D/expS" "$D/lines"
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'QUIT :bye' > "$D/expS"
+	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
+	printf 'sockets: 1\n' > "$D/expQ"
+	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"
 	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password (incorrect|required)|NICK .*Unknown command|[Nn]ickname|USER .*Unknown command|reregister|USER :Not enough|not registered' "$D/screen" > "$D/scr"
 	check "irssi: registered (001 shown), no CAP, PASS, NICK, USER or 451 error" "$D/expScr" "$D/scr"
