@@ -74,6 +74,7 @@ say() # say <fd> <bytes>: send, then wait until the server has received it (keep
 rep() { printf "%0${2}d" 0 | tr 0 "$1"; }         # rep <char> <count>
 lines() { printf '%s\r\n' "$@"; }                 # expected client output
 e421() { printf ':ircserv 421 %s %s :Unknown command' "$1" "$2"; }   # e421 <nick> <COMMAND>
+e451() { printf ':ircserv 451 * %s :You have not registered' "$1"; }  # e451 <COMMAND>: not registered
 
 [ -x "$BIN" ] || { echo "build first: make"; exit 1; }
 
@@ -86,11 +87,11 @@ say 9 'com'; say 9 'man'; say 9 $'d\n'          # subject partial-data test
 kill "$PID_C"; wait_until socks_is 3               # C disconnects: listener + A + B left
 say 7 $'after C left\n'
 
-lines "$(e421 '*' HELLO)" "$(e421 '*' AFTER)" > "$D/expA"       # no nickname yet: target *
-lines "$(e421 '*' HELLO)" > "$D/expB"
-lines "$(e421 '*' COMMAND)" > "$D/expC"
-check "A: own 421s only, nothing relayed, no join/leave notices" "$D/expA" "$D/outA"
-check "B: own 421 only, nothing relayed, no join/leave notices" "$D/expB" "$D/outB"
+lines "$(e451 HELLO)" "$(e451 AFTER)" > "$D/expA"       # not registered: 451, target *
+lines "$(e451 HELLO)" > "$D/expB"
+lines "$(e451 COMMAND)" > "$D/expC"
+check "A: own replies only, nothing relayed, no join/leave notices" "$D/expA" "$D/outA"
+check "B: own reply only, nothing relayed, no join/leave notices" "$D/expB" "$D/outB"
 check "C: partial line rebuilt, answered as COMMAND" "$D/expC" "$D/outC"
 
 # server side: lines reassembled exactly as sent, in order, \r\n stripped
@@ -110,8 +111,8 @@ say 8 $'hi A\n'
 kill -0 "$SRV" 2>/dev/null && alive=yes || alive=no
 printf 'yes\n' > "$D/expAlive"; printf '%s\n' "$alive" > "$D/alive"
 check "server survives failed accept" "$D/expAlive" "$D/alive"
-lines "$(e421 '*' HI)" > "$D/expA"
-lines "$(e421 '*' HI)" > "$D/expB"
+lines "$(e451 HI)" > "$D/expA"
+lines "$(e451 HI)" > "$D/expB"
 check "A unaffected, no ghost client" "$D/expA" "$D/outA"
 check "B unaffected, no ghost client" "$D/expB" "$D/outB"
 : > "$D/empty"
@@ -161,8 +162,8 @@ say 7 $'\n'
 say 7 "$(rep Z 800)"$'\n'                         # complete line > 510 in one recv
 say 7 $'hi\n'
 say 8 $'still there\n'                            # A stayed connected
-lines "$(e421 '*' "$(rep X 510)")" "$(e421 '*' "$(rep Z 510)")" "$(e421 '*' HI)" > "$D/expA"
-lines "$(e421 '*' BARE)" "$(e421 '*' STILL)" > "$D/expB"
+lines "$(e451 "$(rep X 510)")" "$(e451 "$(rep Z 510)")" "$(e451 HI)" > "$D/expA"
+lines "$(e451 BARE)" "$(e451 STILL)" > "$D/expB"
 check "overlong lines cut at 510, sender stays connected" "$D/expA" "$D/outA"
 check "bare \n understood, reply ends with \r\n" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
@@ -218,15 +219,15 @@ say 7 $':alice NICKX bob\n'                        # prefix skipped, the command
 say 7 $'PRIVMSG #c :hi there\n'                    # params and trailing don't reach the reply
 say 7 $'001 me\n'                                  # a numeric from a client is just unknown
 say 7 'fo'; say 7 $'o2\n'                          # split across two packets
-lines "$(e421 '*' HELLO)" "$(e421 '*' FOO)" "$(e421 '*' BAR)" "$(e421 '*' BAZ)" \
-	"$(e421 '*' NICKX)" "$(e421 '*' PRIVMSG)" "$(e421 '*' 001)" "$(e421 '*' FOO2)" > "$D/expA"
-check "every command answered with 421, empty lines ignored" "$D/expA" "$D/outA"
+lines "$(e451 HELLO)" "$(e451 FOO)" "$(e451 BAR)" "$(e451 BAZ)" \
+	"$(e451 NICKX)" "$(e451 PRIVMSG)" "$(e451 001)" "$(e451 FOO2)" > "$D/expA"
+check "every command answered (451: not registered), empty lines ignored" "$D/expA" "$D/outA"
 : > "$D/expB"
 check "commands are never relayed to other clients" "$D/expB" "$D/outB"
 connect C 9                                        # fresh client: its output holds only the burst
 burst=; for i in $(seq 1 300); do burst+="c$i"$'\n'; done
 say 9 "$burst"                                     # 300 commands in one write
-for i in $(seq 1 300); do lines "$(e421 '*' "C$i")"; done > "$D/expC"
+for i in $(seq 1 300); do lines "$(e451 "C$i")"; done > "$D/expC"
 check "300 commands in one write: 300 replies, in order" "$D/expC" "$D/outC"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
@@ -241,12 +242,12 @@ say 7 $'CAP END\n'                                # nothing to answer
 say 7 $'CAP\n'                                    # missing subcommand
 say 7 $'CAP FOO bar\n'                            # unknown subcommand
 say 7 $'CAP end\n'; say 7 $'CAP ls\n'             # subcommands are case-sensitive
-say 7 $'NOTCAP LS\n'                              # unknown commands still get 421
+say 7 $'NOTCAP LS\n'                              # other commands: 451 before registration
 lines ':ircserv CAP * LS :' ':ircserv CAP * LS :' ':ircserv CAP * LS :' \
 	':ircserv 461 * CAP :Not enough parameters' ':ircserv 410 * FOO :Invalid CAP command' \
 	':ircserv 410 * end :Invalid CAP command' ':ircserv 410 * ls :Invalid CAP command' \
-	"$(e421 '*' NOTCAP)" > "$D/expA"
-check "CAP: LS answered, END silent, errors 461/410, others 421" "$D/expA" "$D/outA"
+	"$(e451 NOTCAP)" > "$D/expA"
+check "CAP: LS answered, END silent, errors 461/410, others 451 before registration" "$D/expA" "$D/outA"
 : > "$D/expB"
 check "CAP is never relayed to other clients" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
@@ -373,8 +374,39 @@ check "USER: lowercase accepted, per-client (B unaffected by A)" "$D/expB" "$D/o
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 16 (step 17): registration ----------
+welcome() { lines ":ircserv 001 $1 :Welcome to the Internet Relay Network $1!$2@127.0.0.1" \
+	":ircserv 002 $1 :Your host is ircserv, running version 1.0" ":ircserv 003 $1 :This server was created today" \
+	":ircserv 004 $1 ircserv 1.0 i itkol" ":ircserv 422 $1 :MOTD File is missing"; }   # welcome <nick> <user>
+start_server
+connect A 7; connect B 8; connect C 9; connect E 5
+say 7 $'FOO\n'                                    # 451 before registration
+say 7 $'PASS pw\n'; say 7 $'NICK bob\n'; say 7 $'USER bobu 0 * :Bob Smith\n'   # complete: welcome burst
+say 7 $'FOO\n'                                    # registered: unknown -> 421
+say 7 $'PASS pw\n'; say 7 $'USER x 0 * :x\n'     # 462 after registration
+say 7 $'NICK bobby\n'                             # announced with the old prefix
+{ lines "$(e451 FOO)"; welcome bob bobu; lines "$(e421 bob FOO)" ':ircserv 462 bob :You may not reregister' \
+	':ircserv 462 bob :You may not reregister' ':bob!bobu@127.0.0.1 NICK bobby'; } > "$D/expA"
+check "registration: 451 before, 001-004 + 422 once complete, then 421/462/NICK" "$D/expA" "$D/outA"
+say 8 $'NICK ann\n'; say 8 $'USER ann 0 * :Ann\n'   # no PASS at all
+lines ':ircserv 464 ann :Password required' 'ERROR :Password required' > "$D/expB"
+check "registration without PASS: 464 Password required + ERROR" "$D/expB" "$D/outB"
+say 9 $'CAP LS\n'; say 9 $'PASS pw\n'; say 9 $'NICK cat\n'; say 9 $'USER cat 0 * :C\n'   # held by CAP
+cp "$D/outC" "$D/beforeEnd"
+say 9 $'CAP END\n'
+lines ':ircserv CAP * LS :' > "$D/expC0"
+check "registration waits for CAP END" "$D/expC0" "$D/beforeEnd"
+{ lines ':ircserv CAP * LS :'; welcome cat cat; } > "$D/expC"
+check "CAP END completes the registration" "$D/expC" "$D/outC"
+say 5 $'USER eve 0 * :E\n'; say 5 $'NICK eve\n'; say 5 $'PASS pw\n'   # PASS too late
+lines ':ircserv 464 eve :Password required' 'ERROR :Password required' > "$D/expE"
+check "PASS after NICK + USER: too late, 464 Password required" "$D/expE" "$D/outE"
+exec 7>&- 8>&- 9>&- 5>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_E" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out* "$D/beforeEnd"
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
-# limited until registration works (step 17): no 001 yet; irssi's "JOIN :" still gets 421
+# irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
+# its "MODE bob +i" after registration still gets 421 until step 19
 # run_irssi <password> <server log pattern to wait for>: screen in $D/screen, lines sent in $D/lines
 run_irssi()
 {
@@ -394,9 +426,9 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' > "$D/expS"
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent" "$D/expS" "$D/lines"
-	printf '%s\n' 'Capabilities supported:' > "$D/expScr"
-	grep -oE 'Capabilities supported:|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password incorrect|NICK .*Unknown command|[Nn]ickname|USER .*Unknown command|reregister|USER :Not enough' "$D/screen" > "$D/scr"
-	check "irssi: shows the empty capability list, no CAP, PASS, NICK or USER error" "$D/expScr" "$D/scr"
+	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"
+	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|CAP .*(Unknown command|Invalid CAP command|Not enough parameters)|Password (incorrect|required)|NICK .*Unknown command|[Nn]ickname|USER .*Unknown command|reregister|USER :Not enough|not registered' "$D/screen" > "$D/scr"
+	check "irssi: registered (001 shown), no CAP, PASS, NICK, USER or 451 error" "$D/expScr" "$D/scr"
 
 	run_irssi bad '^LINE .*"PASS '
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS bad' > "$D/expS"

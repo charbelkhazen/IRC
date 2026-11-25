@@ -5,29 +5,68 @@
 
 // one handler per command, registered in _handlers by the constructor
 
-// capability negotiation: no IRCv3 capability is offered, so LS gets an empty
-// list and END needs nothing; anything else is an invalid subcommand
+// nick!user@host: the source of messages a user sends
+static std::string userPrefix(const Client &c)
+{
+	return (c.nickname + "!" + c.username + "@" + c.host);
+}
+
+// 464 + ERROR, then the connection is closed once both are sent
+void Server::rejectPassword(Client &c, const std::string &reason)
+{
+	appendToOutbuf(c, serverMsg(c, "464", ":" + reason));
+	appendToOutbuf(c, "ERROR :" + reason);   // before closing: closing blocks appends
+	c.closing = true;
+}
+
+// registered once it has a nickname, a username and no CAP negotiation in progress;
+// called after NICK, USER and CAP END, the only events that can complete it
+void Server::tryRegister(Client &c)
+{
+	if (c.registered || c.capPending || c.nickname.empty() || c.username.empty())
+		return;
+	if (!c.passOk)
+	{
+		rejectPassword(c, "Password required");   // PASS never sent (a wrong one already closed)
+		return;
+	}
+	c.registered = true;
+	appendToOutbuf(c, serverMsg(c, "001", ":Welcome to the Internet Relay Network " + userPrefix(c)));
+	appendToOutbuf(c, serverMsg(c, "002", ":Your host is " SERVER_NAME ", running version 1.0"));
+	appendToOutbuf(c, serverMsg(c, "003", ":This server was created today"));
+	appendToOutbuf(c, serverMsg(c, "004", SERVER_NAME " 1.0 i itkol"));   // user modes, channel modes
+	appendToOutbuf(c, serverMsg(c, "422", ":MOTD File is missing"));
+}
+
+// capability negotiation: no IRCv3 capability is offered, so LS gets an empty list and
+// holds registration until END; anything else is an invalid subcommand
 void Server::handleCap(Client &c, const Message &msg)
 {
 	if (msg.params.empty())
 		appendToOutbuf(c, serverMsg(c, "461", "CAP :Not enough parameters"));
 	else if (msg.params[0] == "LS")
+	{
 		appendToOutbuf(c, serverMsg(c, "CAP", "LS :"));
-	else if (msg.params[0] != "END")
+		c.capPending = true;
+	}
+	else if (msg.params[0] == "END")
+	{
+		c.capPending = false;
+		tryRegister(c);
+	}
+	else
 		appendToOutbuf(c, serverMsg(c, "410", msg.params[0] + " :Invalid CAP command"));
 }
 
-// wrong password: 464, then ERROR, then the connection is closed once both are sent
+// 462 once registered; a wrong password closes the connection at once
 void Server::handlePass(Client &c, const Message &msg)
 {
-	if (msg.params.empty())
+	if (c.registered)
+		appendToOutbuf(c, serverMsg(c, "462", ":You may not reregister"));
+	else if (msg.params.empty())
 		appendToOutbuf(c, serverMsg(c, "461", "PASS :Not enough parameters"));
 	else if (msg.params[0] != _password)
-	{
-		appendToOutbuf(c, serverMsg(c, "464", ":Password incorrect"));
-		appendToOutbuf(c, "ERROR :Password incorrect");   // before closing: closing blocks appends
-		c.closing = true;
-	}
+		rejectPassword(c, "Password incorrect");
 	else
 		c.passOk = true;
 }
@@ -69,7 +108,8 @@ bool Server::nickInUse(const std::string &nick, const Client &self) const
 	return (false);
 }
 
-// 431 no nick, 432 invalid, 433 taken by someone else; otherwise set (silent before registration)
+// 431 no nick, 432 invalid, 433 taken by someone else; otherwise set: silent before
+// registration, announced as :old!user@host NICK new after it
 void Server::handleNick(Client &c, const Message &msg)
 {
 	if (msg.params.empty() || msg.params[0].empty())
@@ -79,7 +119,12 @@ void Server::handleNick(Client &c, const Message &msg)
 	else if (nickInUse(msg.params[0], c))
 		appendToOutbuf(c, serverMsg(c, "433", msg.params[0] + " :Nickname is already in use"));
 	else
+	{
+		if (c.registered)
+			appendToOutbuf(c, ":" + userPrefix(c) + " NICK " + msg.params[0]);   // old prefix
 		c.nickname = msg.params[0];
+		tryRegister(c);
+	}
 }
 
 // USER <username> <mode> <unused> :<realname>: the two middle params are ignored;
@@ -94,5 +139,6 @@ void Server::handleUser(Client &c, const Message &msg)
 	{
 		c.username = msg.params[0];
 		c.realname = msg.params[3];
+		tryRegister(c);
 	}
 }

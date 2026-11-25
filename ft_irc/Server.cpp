@@ -122,6 +122,13 @@ std::string Server::serverMsg(const Client &c, const std::string &command,
 	return (":" SERVER_NAME " " + command + " " + target + " " + text);
 }
 
+// the only commands an unregistered client may send
+static bool allowedBeforeRegistration(const std::string &cmd)
+{
+	return (cmd == "CAP" || cmd == "PASS" || cmd == "NICK" || cmd == "USER"
+		|| cmd == "PING" || cmd == "QUIT");
+}
+
 // every complete line from a client arrives here: parsed, then answered
 void Server::dispatch(Client &c, const std::string &line)
 {
@@ -129,7 +136,9 @@ void Server::dispatch(Client &c, const std::string &line)
 	if (!parseMessage(line, msg))
 		return;                                          // empty line: ignored
 	std::map<std::string, Handler>::iterator it = _handlers.find(msg.command);
-	if (it == _handlers.end())
+	if (!c.registered && !allowedBeforeRegistration(msg.command))
+		appendToOutbuf(c, serverMsg(c, "451", msg.command + " :You have not registered"));
+	else if (it == _handlers.end())
 		appendToOutbuf(c, serverMsg(c, "421", msg.command + " :Unknown command"));
 	else
 		(this->*(it->second))(c, msg);                   // the command's handler
@@ -149,7 +158,7 @@ void Server::acceptClient()
 		close(clientfd);                          // never keep a blocking client fd
 		return;
 	}
-	_clients[clientfd];                           // no nickname yet; nobody is told (IRC)
+	_clients[clientfd].host = inet_ntoa(clientaddr.sin_addr);   // no nickname yet; nobody is told (IRC)
 }
 
 // pops the first complete line out of inbuf into line, without its \r\n or \n

@@ -50,6 +50,8 @@ private:
 	void handleNick(Client &c, const Message &msg);
 	void handleUser(Client &c, const Message &msg);
 	bool nickInUse(const std::string &nick, const Client &self) const;
+	void tryRegister(Client &c);
+	static void rejectPassword(Client &c, const std::string &reason);
 
 	Server(const Server &);            // not copyable: two copies would close the same fds
 	Server &operator=(const Server &);
