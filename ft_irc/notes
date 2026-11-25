@@ -297,3 +297,50 @@ two scenarios:
 to solve the pending issue:
 The textbook version uses shutdown(), which the subject forbids.
 I choose thus to keep it neglected as its a rare case + too extreme for 42's IRC
+
+
+
+- CAP OVERVIEW AND WORKFLOW
+
+C: CAP LS 302 (ya server, list your capabilities)
+C: NICK bob
+C: USER bob 0 * :Bob
+S: :irc.example.net CAP * LS :multi-prefix server-time (here, multi-prefix and server-time are 2 server capabilities)
+
+C: CAP REQ :multi-prefix server-time (here client is requiring to turn on the listed capabilities)
+S: :irc.example.net CAP * ACK :multi-prefix server-time
+
+C: CAP END (mandatory if you wrote cap ls)
+S: :irc.example.net 001 bob :Welcome to the IRC Network, bob!
+
+- ORDER OF COMMANDS
+
+CAP LS 302
+PASS <password>            (optional)
+NICK <nickname>
+USER <username> 0 * :<realname>
+CAP REQ :<capabilities>    (after server replies with CAP * LS)
+... SASL AUTHENTICATE ...  (optional, after CAP * ACK)
+CAP END
+
+password comes before nick and user
+
+- JOIN
+
+there is a difference between
+
+"JOIN #CHANNLE" command and "JOIN :"
+
+first is used to join channel after registration (cannot be done before)
+and JOIN : is used as a test by client - forces server to reply with an error - does not require registration, it proves server is await and still waiting for registration
+
+here is how they are ordered
+CAP LS 302
+JOIN :                     (optional irssi probe; server rejects with 451 to prove it's awake)
+PASS <password>            (optional; must come before NICK and USER)
+NICK <nickname>
+USER <username> 0 * :<realname>
+CAP REQ :<capabilities>    (after server replies with CAP * LS)
+... SASL AUTHENTICATE ...  (optional; after CAP * ACK, before CAP END)
+CAP END                    (unpauses login; server now sends 001–004 + MOTD/422)
+JOIN <#channel>            (real join; must come AFTER 001 Welcome)
