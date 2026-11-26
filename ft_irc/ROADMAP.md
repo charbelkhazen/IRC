@@ -81,6 +81,7 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 - [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `appendToOutbuf`; test that a message to a closing client is not queued (the `appendToOutbuf` guard has no observable effect before channels)
 - [ ] 24. Disconnect/QUIT: send `:nick!user@host QUIT :<reason>` once to each peer (a set across shared channels), for QUIT and for a connection lost without it (removal from channels and deleting empty ones: done in step 21; invite lists: Phase 5)
 - [x] 25. Minimal `WHO #chan` (352 + 315): done in step 21, irssi needs it
+- [ ] 25b. Standalone `NAMES #chan` (irssi `/names`; today 421): move the 353 + 366 code out of `joinChannel` into `sendNames(c, ch)` and call it from a NAMES handler; unknown channel → just 366
 
 ## Phase 5: operator commands
 - [ ] 26. `TOPIC #c [:new]`: view → 331/332; set → 442, 482 if +t and not op; send TOPIC to the members
