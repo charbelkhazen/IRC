@@ -455,11 +455,47 @@ check "MODE: another user's modes are untouched, nothing sent to them" "$D/expB"
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 19 (steps 20-21): channels and JOIN ----------
+reg() { say "$1" $'PASS pw\n'; say "$1" "NICK $2"$'\n'; say "$1" "USER $2 0 * :$2"$'\n'; }   # reg <fd> <nick>
+joined() { lines ":$1!$1@127.0.0.1 JOIN $2" ":ircserv 353 $1 = $2 :$3" ":ircserv 366 $1 $2 :End of /NAMES list"; }
+start_server
+connect A 7; connect B 8; connect C 9
+reg 7 bob; reg 8 ann; reg 9 cat
+say 7 $'JOIN\n'; say 7 $'JOIN foo\n'               # 461, 476
+say 7 $'JOIN #chat\n'                              # created: bob is operator
+say 8 $'JOIN #CHAT\n'                              # same channel (case-insensitive), named as created
+say 7 $'JOIN #chat\n'                              # already in: nothing
+say 7 $'JOIN #a,,#b\n'                             # two channels, empty entry skipped
+say 7 $'MODE #chat\n'; say 7 $'MODE #nochan\n'     # 324 (no modes yet), 403
+say 7 $'WHO #chat\n'; say 7 $'WHO #nochan\n'; say 7 $'WHO\n'   # 352 per member + 315, 315, 461
+{ welcome bob bob; lines ':ircserv 461 bob JOIN :Not enough parameters' ':ircserv 476 bob foo :Bad Channel Mask'
+  joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat'; joined bob '#a' '@bob'; joined bob '#b' '@bob'
+  lines ':ircserv 324 bob #chat +' ':ircserv 403 bob #nochan :No such channel' \
+	':ircserv 352 bob #chat bob 127.0.0.1 ircserv bob H@ :0 bob' ':ircserv 352 bob #chat ann 127.0.0.1 ircserv ann H :0 ann' \
+	':ircserv 315 bob #chat :End of WHO list' ':ircserv 315 bob #nochan :End of WHO list' \
+	':ircserv 461 bob WHO :Not enough parameters'; } > "$D/expA"
+check "JOIN: 461, 476, creator is @, others' JOIN seen, lists; MODE #chan 324/403; WHO 352+315" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; } > "$D/expB"
+check "JOIN: the joiner gets its own JOIN and NAMES (@ before ops)" "$D/expB" "$D/outB"
+welcome cat cat > "$D/expC"
+check "JOIN: a client in no channel receives nothing" "$D/expC" "$D/outC"
+kill "$PID_A"; wait_until socks_is 3                # bob leaves: removed from #chat, #a and #b
+connect D 7; reg 7 dee; say 7 $'JOIN #chat\n'       # dee reuses bob's fd: must not inherit anything
+{ welcome dee dee; joined dee '#chat' 'dee ann'; } > "$D/expD"
+check "JOIN after a member left: no ghost, its fd reused cleanly" "$D/expD" "$D/outD"
+kill "$PID_B" "$PID_D"; wait_until socks_is 2       # #chat now empty: deleted
+say 9 $'MODE #chat\n'                              # deleted: 403, not 324
+say 9 $'JOIN #chat,#a\n'
+{ welcome cat cat; lines ':ircserv 403 cat #chat :No such channel'; joined cat '#chat' '@cat'; joined cat '#a' '@cat'; } > "$D/expC"
+check "JOIN: empty channels were deleted, the next joiner creates them (@)" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
-# run_irssi <password> <server log pattern to wait for> [quit reason]: screen in $D/screen,
-# lines sent in $D/lines
+# run_irssi <password> <server log pattern to wait for> [quit reason] [channel]: screen in
+# $D/screen (and $D/screenJoin after /join), lines sent in $D/lines
 run_irssi()
 {
 	start_server
@@ -469,6 +505,14 @@ run_irssi()
 	for i in $(seq 1 50); do grep -q "$2" "$D/server.log" && break; sleep 0.1; done
 	sleep 0.5
 	tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screen"
+	if [ -n "$4" ]; then                           # /join <channel>: its window opens, captured too
+		tmux -L "$TMUX_SOCK" send-keys "/join $4" Enter
+		for i in $(seq 1 150); do grep -q "LINE .*\"WHO $4\"" "$D/server.log" && break; sleep 0.1; done
+		sleep 0.5                                  # irssi follows JOIN with MODE and WHO (2.2 s apart)
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenJoin"
+		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # back to the status window: errors land there
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenAfter"
+	fi
 	if [ -n "$3" ]; then                           # then /quit <reason>: irssi exits, the server closes
 		tmux -L "$TMUX_SOCK" send-keys "/quit $3" Enter
 		wait_until socks_is 1
@@ -476,15 +520,21 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT) ' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
-	run_irssi pw '^LINE .*"USER ' bye
+	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
-	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'QUIT :bye' > "$D/expS"
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' 'QUIT :bye' > "$D/expS"
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
+	errs='Unknown command|Bad Channel Mask|Not enough parameters|No such|not registered'
+	printf '%s\n' 'has joined #chat' '[@bob]' > "$D/expJ"
+	grep -oE "has joined #chat|\[@bob\]|$errs" "$D/screenJoin" > "$D/scrJ"
+	check "irssi /join #chat: joined, listed as operator, no error in the channel window" "$D/expJ" "$D/scrJ"
+	: > "$D/expAfter"; grep -oE "$errs" "$D/screenAfter" > "$D/scrAfter"
+	check "irssi after JOIN, MODE #chat and WHO #chat: no error in the status window" "$D/expAfter" "$D/scrAfter"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"
 	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|Unknown command|Invalid CAP command|Not enough parameters|Password (incorrect|required)|[Nn]ickname|reregister|not registered|Unknown MODE flag' "$D/screen" > "$D/scr"
 	check "irssi: registered (001 shown), no error at all (Phase 3 done)" "$D/expScr" "$D/scr"

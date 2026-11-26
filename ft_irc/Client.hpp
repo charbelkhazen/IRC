@@ -7,7 +7,8 @@
 // outbuf holds bytes queued for this client but not yet accepted by the kernel
 struct Client
 {
-	Client() : passOk(false), capPending(false), registered(false), invisible(false), closing(false) {}   // C++98: bools are not zeroed otherwise
+	Client() : fd(-1), passOk(false), capPending(false), registered(false), invisible(false), closing(false) {}   // C++98: not zeroed otherwise
+	int fd;                        // its socket: how channels refer to it
 	std::string nickname;
 	std::string username;          // from USER; used in nick!user@host
 	std::string realname;

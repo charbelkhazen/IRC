@@ -7,6 +7,7 @@
 # include <vector>
 # include <poll.h>
 # include "Client.hpp"
+# include "Channel.hpp"
 
 # define SERVER_NAME "ircserv"   // prefix of every server-originated message
 
@@ -31,6 +32,7 @@ private:
 	std::string _password;          // checked by PASS
 	std::map<int, Client> _clients; // per-client state, keyed by fd; the truth
 	std::map<std::string, Handler> _handlers; // command -> handler, filled in the constructor
+	std::map<std::string, Channel> _channels; // key: lowercased name (#Chat and #chat are one)
 
 	void acceptClient();
 	void disconnectClient(int fd);
@@ -52,6 +54,11 @@ private:
 	void handlePing(Client &c, const Message &msg);
 	void handleQuit(Client &c, const Message &msg);
 	void handleMode(Client &c, const Message &msg);
+	void handleJoin(Client &c, const Message &msg);
+	void handleWho(Client &c, const Message &msg);
+	void channelMode(Client &c, const Message &msg);
+	void joinChannel(Client &c, const std::string &name);
+	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);
 	static void applyUserModes(Client &c, const std::string &modes);
 	bool nickInUse(const std::string &nick, const Client &self) const;
 	void tryRegister(Client &c);

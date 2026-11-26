@@ -11,6 +11,20 @@ static std::string userPrefix(const Client &c)
 	return (c.nickname + "!" + c.username + "@" + c.host);
 }
 
+// a channel name: '#' or '&', then 1 to 49 chars without space, comma, colon or ^G
+static bool isValidChannel(const std::string &name)
+{
+	return (name.size() >= 2 && name.size() <= 50 && (name[0] == '#' || name[0] == '&')
+		&& name.find_first_of(" ,:\a") == std::string::npos);
+}
+
+static std::string lowercase(std::string s)
+{
+	for (std::string::size_type i = 0; i < s.size(); i++)
+		s[i] = std::tolower(static_cast<unsigned char>(s[i]));
+	return (s);
+}
+
 // 464 + ERROR, then the connection is closed once both are sent
 void Server::rejectPassword(Client &c, const std::string &reason)
 {
@@ -192,14 +206,24 @@ void Server::applyUserModes(Client &c, const std::string &modes)
 		appendToOutbuf(c, serverMsg(c, "501", ":Unknown MODE flag"));
 }
 
+// MODE #chan: query only for now (324, no channel modes yet; changes come in Phase 5)
+void Server::channelMode(Client &c, const Message &msg)
+{
+	std::map<std::string, Channel>::iterator it = _channels.find(lowercase(msg.params[0]));
+	if (it == _channels.end())
+		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
+	else if (msg.params.size() < 2)
+		appendToOutbuf(c, serverMsg(c, "324", it->second.name + " +"));
+}
+
 // MODE <nick> [modes]: own user modes (query -> 221, change -> applyUserModes);
-// channel modes come in Phase 5 (no channel exists yet -> 403)
+// MODE #chan -> channelMode
 void Server::handleMode(Client &c, const Message &msg)
 {
 	if (msg.params.empty() || msg.params[0].empty())
 		appendToOutbuf(c, serverMsg(c, "461", "MODE :Not enough parameters"));
 	else if (msg.params[0][0] == '#' || msg.params[0][0] == '&')
-		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
+		channelMode(c, msg);
 	else if (nickInUse(msg.params[0], c))            // another client's nick (self is skipped)
 		appendToOutbuf(c, serverMsg(c, "502", ":Cant change mode for other users"));
 	else if (!sameNick(msg.params[0], c.nickname))
@@ -208,4 +232,81 @@ void Server::handleMode(Client &c, const Message &msg)
 		appendToOutbuf(c, serverMsg(c, "221", c.invisible ? "+i" : "+"));
 	else
 		applyUserModes(c, msg.params[1]);
+}
+
+// queues line for every member of ch except exceptFd (-1: all of them)
+void Server::sendToChannel(const Channel &ch, const std::string &line, int exceptFd)
+{
+	for (std::set<int>::const_iterator it = ch.members.begin(); it != ch.members.end(); ++it)
+		if (*it != exceptFd)
+			appendToOutbuf(_clients[*it], line);
+}
+
+// joins one channel (created on first join, its creator becomes operator): JOIN to every
+// member including the joiner, then the topic if any and the member list (NAMES)
+void Server::joinChannel(Client &c, const std::string &name)
+{
+	Channel &ch = _channels[lowercase(name)];
+	if (ch.members.count(c.fd))
+		return;                                       // already in
+	if (ch.members.empty())
+	{
+		ch.name = name;
+		ch.ops.insert(c.fd);
+	}
+	ch.members.insert(c.fd);
+	sendToChannel(ch, ":" + userPrefix(c) + " JOIN " + ch.name, -1);
+	if (!ch.topic.empty())
+		appendToOutbuf(c, serverMsg(c, "332", ch.name + " :" + ch.topic));
+	std::string names;
+	for (std::set<int>::const_iterator it = ch.members.begin(); it != ch.members.end(); ++it)
+		names += (names.empty() ? "" : " ") + std::string(ch.ops.count(*it) ? "@" : "")
+			+ _clients[*it].nickname;
+	appendToOutbuf(c, serverMsg(c, "353", "= " + ch.name + " :" + names));
+	appendToOutbuf(c, serverMsg(c, "366", ch.name + " :End of /NAMES list"));
+}
+
+// JOIN #a,#b [keys]: keys are ignored until channel keys exist (Phase 5)
+void Server::handleJoin(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "JOIN :Not enough parameters"));
+		return;
+	}
+	std::string list = msg.params[0] + ",";
+	std::string::size_type start = 0, comma;
+	while ((comma = list.find(',', start)) != std::string::npos)
+	{
+		std::string name = list.substr(start, comma - start);
+		start = comma + 1;
+		if (name.empty())
+			continue;                                 // "#a,,#b": empty entries skipped
+		if (!isValidChannel(name))
+			appendToOutbuf(c, serverMsg(c, "476", name + " :Bad Channel Mask"));
+		else
+			joinChannel(c, name);
+	}
+}
+
+// WHO #chan (minimal, irssi sends it after every JOIN): one 352 per member, then 315;
+// any other mask matches nobody: just 315
+void Server::handleWho(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "WHO :Not enough parameters"));
+		return;
+	}
+	std::map<std::string, Channel>::iterator ch = _channels.find(lowercase(msg.params[0]));
+	if (ch != _channels.end())
+		for (std::set<int>::const_iterator it = ch->second.members.begin();
+			it != ch->second.members.end(); ++it)
+		{
+			const Client &m = _clients[*it];
+			appendToOutbuf(c, serverMsg(c, "352", ch->second.name + " " + m.username + " "
+				+ m.host + " " SERVER_NAME " " + m.nickname
+				+ (ch->second.ops.count(*it) ? " H@" : " H") + " :0 " + m.realname));
+		}
+	appendToOutbuf(c, serverMsg(c, "315", msg.params[0] + " :End of WHO list"));
 }

@@ -65,6 +65,8 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["PING"] = &Server::handlePing;
 	_handlers["QUIT"] = &Server::handleQuit;
 	_handlers["MODE"] = &Server::handleMode;
+	_handlers["JOIN"] = &Server::handleJoin;
+	_handlers["WHO"] = &Server::handleWho;
 	std::cout << "Listening on port " << port << std::endl;
 }
 
@@ -161,7 +163,9 @@ void Server::acceptClient()
 		close(clientfd);                          // never keep a blocking client fd
 		return;
 	}
-	_clients[clientfd].host = inet_ntoa(clientaddr.sin_addr);   // no nickname yet; nobody is told (IRC)
+	Client &c = _clients[clientfd];               // no nickname yet; nobody is told (IRC)
+	c.fd = clientfd;
+	c.host = inet_ntoa(clientaddr.sin_addr);
 }
 
 // pops the first complete line out of inbuf into line, without its \r\n or \n
@@ -180,13 +184,23 @@ static bool extractLine(std::string &inbuf, std::string &line)
 	return (true);
 }
 
-// announces the departure, then drops the client from _clients and closes its fd;
+// drops the client from its channels (empty channels are deleted) and from _clients,
+// then closes its fd;
 // called only by sweep(), once nothing points into _clients anymore
 void Server::disconnectClient(int fd)
 {
 	std::map<int, Client>::iterator it = _clients.find(fd);
 	if (it == _clients.end())
 		return;
+	for (std::map<std::string, Channel>::iterator ch = _channels.begin(); ch != _channels.end(); )
+	{
+		ch->second.members.erase(fd);
+		ch->second.ops.erase(fd);
+		if (ch->second.members.empty())
+			_channels.erase(ch++);                    // erase(it++): it stays valid
+		else
+			++ch;
+	}
 	_clients.erase(it);
 	close(fd);
 }

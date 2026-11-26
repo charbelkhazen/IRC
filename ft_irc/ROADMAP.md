@@ -49,7 +49,7 @@ Server.hpp/.cpp     class Server: listenfd, password, clients, poll loop,  (step
 Message.hpp/.cpp    parser                                                 (step 10)
 Replies.hpp         numeric reply formatting                               (step 11)
 Commands.cpp        one handler per command                                (step 13)
-Channel.hpp/.cpp    channel state                                          (step 20)
+Channel.hpp         channel state (header only)                            (step 21)
 Makefile            + -MMD -MP header dependencies                         (step 7)
 ```
 - [x] 7. Pure move commit, behavior unchanged
@@ -75,19 +75,20 @@ Makefile            + -MMD -MP header dependencies                         (step
 Done when: irssi connects with the password and shows no errors; `nc -C` registration works by hand. ✓ (test 11: irssi shows 001 and no error; test 16: nc registration)
 
 ## Phase 4: channels and messages
-- [ ] 20. Channel: `name, members set<int>, ops set<int>, invited set<int>, topic, key, limit, inviteOnly, topicRestricted`; `broadcast(clients, msg, excludefd)`
-- [ ] 21. `JOIN #a,#b k1,k2`: 476/403, 475, 473, 471; first member becomes op; JOIN echoed to everyone **including the joiner**; 332 if a topic is set; 353 (`@` before ops) + 366; remove the used invite; when a member leaves the server (QUIT, or connection lost without QUIT) → `:nick!user@host QUIT :<reason>` once to each user sharing a channel with it, then remove it from its channels
+- [~] 20. Merged into 21 (a Channel alone has no visible behavior): `Channel { name, members, ops, topic }`; key/limit/invite fields come with Phase 5
+- [x] 21. `JOIN #a,#b`: 461, 476 (`#`/`&`, ≤ 50 chars, no space/comma/colon/^G), empty entries skipped; created on first join (creator → op), names case-insensitive (kept as first written); JOIN to every member including the joiner; 332 if a topic is set; 353 (`@` before ops) + 366; already a member → nothing. `disconnectClient` removes the fd from every channel and deletes empty ones (no ghost when the fd is reused). Also, because irssi sends them after every JOIN: `MODE #chan` query → 324 (`+`, no modes yet) / 403, and a minimal `WHO #chan` → 352 per member + 315 (steps 25 and the query of 29, done early). Keys (475), invite-only (473), limit (471) moved to Phase 5
 - [ ] 22. `PART #c [:reason]`: 403, 442; PART to every member of that channel, including the parting client; delete the channel when empty
 - [ ] 23. `PRIVMSG target :text`: 411, 412, 401, 403/404; channel → other members, nick → that client. `NOTICE`: same, never sends error replies; outgoing lines can exceed 512 bytes (prefix + 510-byte text, or a 421 echoing a long command): decide truncation in `appendToOutbuf`; test that a message to a closing client is not queued (the `appendToOutbuf` guard has no observable effect before channels)
-- [ ] 24. Disconnect/QUIT: send QUIT once to each peer (a set across shared channels); remove from channels and invite lists; delete empty channels
-- [ ] 25. Optional: minimal `WHO` (315)
+- [ ] 24. Disconnect/QUIT: send `:nick!user@host QUIT :<reason>` once to each peer (a set across shared channels), for QUIT and for a connection lost without it (removal from channels and deleting empty ones: done in step 21; invite lists: Phase 5)
+- [x] 25. Minimal `WHO #chan` (352 + 315): done in step 21, irssi needs it
 
 ## Phase 5: operator commands
 - [ ] 26. `TOPIC #c [:new]`: view → 331/332; set → 442, 482 if +t and not op; send TOPIC to the members
 - [ ] 27. `INVITE nick #c`: 461, 401, 403, 442, 482, 443; add to the invite list; 341 to the inviter; INVITE to the target
 - [ ] 28. `KICK #c nick [:reason]`: 461, 403, 442, 482, 441; KICK to everyone including the kicked client, then remove
-- [ ] 29. `MODE #c` → 324 `+itkl [key] [limit]`
+- [~] 29. `MODE #c` → 324 `+itkl [key] [limit]`: query done in step 21 (`+` only); report the flags once step 30 sets them
 - [ ] 30. `MODE #c +-flags params`: walk the characters tracking the sign; i/t take no param, k on +, o on both (401/441), l a positive number on +; 482, 472, 461; send the changes actually applied as one MODE line
+- [ ] 30b. JOIN checks moved from step 21: 475 (+k, wrong or missing key), 473 (+i, not invited), 471 (+l, full); a used invite is removed
 
 ## Phase 6: hardening
 - [ ] 31. nc -C partial data, about 100 clients, clients killed abruptly, slow reader + flood, very long lines, empty lines, commands before registration, duplicate nicks, valgrind
