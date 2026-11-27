@@ -344,3 +344,6 @@ CAP REQ :<capabilities>    (after server replies with CAP * LS)
 ... SASL AUTHENTICATE ...  (optional; after CAP * ACK, before CAP END)
 CAP END                    (unpauses login; server now sends 001–004 + MOTD/422)
 JOIN <#channel>            (real join; must come AFTER 001 Welcome)
+
+- PRIVMSG vs NOTICE
+The key difference is that PRIVMSG can trigger automatic responses (like away messages or bot commands), whereas clients and bots must never send an auto-reply to a NOTICE to prevent infinite loops. Because of this, PRIVMSG is used for regular chat and DMs (often opening a new tab), while NOTICE is used for alerts, server messages, and bot output (typically shown inline in your active window).

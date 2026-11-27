@@ -165,9 +165,10 @@ say 7 $'\n'
 say 7 "$(rep Z 800)"$'\n'                         # complete line > 510 in one recv
 say 7 $'hi\n'
 say 8 $'still there\n'                            # A stayed connected
-lines "$(e451 "$(rep X 510)")" "$(e451 "$(rep Z 510)")" "$(e451 HI)" > "$D/expA"
+x=$(e451 "$(rep X 510)"); z=$(e451 "$(rep Z 510)")    # replies cut to 510 too (512 with \r\n)
+lines "${x:0:510}" "${z:0:510}" "$(e451 HI)" > "$D/expA"
 lines "$(e451 BARE)" "$(e451 STILL)" > "$D/expB"
-check "overlong lines cut at 510, sender stays connected" "$D/expA" "$D/outA"
+check "overlong lines cut at 510 (and the replies echoing them), sender stays connected" "$D/expA" "$D/outA"
 check "bare \n understood, reply ends with \r\n" "$D/expB" "$D/outB"
 exec 7>&- 8>&-
 kill "$SRV" "$PID_A" "$PID_B" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
@@ -521,6 +522,44 @@ check "PART: 461, 403, 442; a client in no channel receives no PART" "$D/expC" "
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 21 (step 23): PRIVMSG and NOTICE ----------
+start_server
+connect A 7; connect B 8; connect C 9; connect D 10
+reg 7 bob; reg 8 ann; reg 9 cat
+say 10 $'NICK zed\n'                              # not registered: invisible
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'
+say 9 $'PRIVMSG\n'; say 9 $'PRIVMSG bob\n'; say 9 $'PRIVMSG bob :\n'   # 411, 412, 412
+say 9 $'PRIVMSG nobody :x\n'; say 9 $'PRIVMSG #nochan :x\n'          # 401, 401
+say 9 $'PRIVMSG #chat :x\n'                                          # 404: not a member
+say 9 $'PRIVMSG zed :x\n'                                            # 401: unregistered
+say 9 $'NOTICE\n'; say 9 $'NOTICE bob\n'; say 9 $'NOTICE nobody :x\n'; say 9 $'NOTICE #chat :x\n'   # silent
+say 7 $'PRIVMSG #chat :hi there\n'               # ann only, not echoed to bob, not to cat
+say 7 $'PRIVMSG ANN :psst\n'                      # nickname case-insensitive
+say 7 $'PRIVMSG ann,#chat :two\n'                 # both targets
+say 7 $'NOTICE ann :note\n'
+say 7 "PRIVMSG ann :$(rep Y 600)"$'\n'            # 510 in, longer with the prefix: cut to 510 out
+long=":bob!bob@127.0.0.1 PRIVMSG ann :$(rep Y 600)"
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat'; } > "$D/expA"
+check "PRIVMSG: a channel message is not echoed to its sender" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ':bob!bob@127.0.0.1 PRIVMSG #chat :hi there' \
+	':bob!bob@127.0.0.1 PRIVMSG ann :psst' ':bob!bob@127.0.0.1 PRIVMSG ann :two' ':bob!bob@127.0.0.1 PRIVMSG #chat :two' \
+	':bob!bob@127.0.0.1 NOTICE ann :note' "${long:0:510}"; } > "$D/expB"
+check "PRIVMSG/NOTICE: channel to the other members, nick to that client, lists, 512-byte cap" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 411 cat :No recipient given (PRIVMSG)' ':ircserv 412 cat :No text to send' \
+	':ircserv 412 cat :No text to send' ':ircserv 401 cat nobody :No such nick/channel' \
+	':ircserv 401 cat #nochan :No such nick/channel' ':ircserv 404 cat #chat :Cannot send to channel' \
+	':ircserv 401 cat zed :No such nick/channel'; } > "$D/expC"
+check "PRIVMSG: 411, 412, 401, 404, unregistered = 401; NOTICE: never a reply" "$D/expC" "$D/outC"
+: > "$D/expD"
+check "PRIVMSG: an unregistered client receives nothing" "$D/expD" "$D/outD"
+exec 7>&- 8>&- 9>&- 10>&-
+kill "$PID_A" "$PID_B" "$PID_C" "$PID_D" 2>/dev/null; wait_until socks_is 1
+# a message to a closing client is not queued (the appendToOutbuf guard)
+timeout 40 python3 -I tests/raw_client.py "$PORT" quit-race > "$D/race"
+echo 'leaked 0/5, ERROR 5/5' > "$D/expRace"
+check "PRIVMSG to a client that just sent QUIT: dropped, never after its ERROR" "$D/expRace" "$D/race"
+kill "$SRV" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -542,6 +581,17 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenJoin"
 		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # back to the status window: errors land there
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenAfter"
+		connect A 7; reg 7 ann; say 7 $'JOIN #chat\n'   # an nc user to chat with
+		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
+		tmux -L "$TMUX_SOCK" send-keys "hello" Enter
+		wait_until grep -q 'PRIVMSG #chat :hello' "$D/outA"
+		say 7 $'PRIVMSG #chat :hi bob\n'; say 7 $'PRIVMSG bob :psst\n'; sleep 0.5
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenChat"
+		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
+		tmux -L "$TMUX_SOCK" send-keys "/window close" Enter; sleep 0.3   # else it becomes window 2 after /part
+		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3
+		cp "$D/outA" "$D/annOut"; exec 7>&-; kill "$PID_A" 2>/dev/null
 		tmux -L "$TMUX_SOCK" send-keys "/part $4" Enter   # from the status window
 		for i in $(seq 1 50); do grep -q "LINE .*\"PART $4" "$D/server.log" && break; sleep 0.1; done
 		sleep 0.3; tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3   # window 2 (#chat) should be gone
@@ -559,7 +609,8 @@ run_irssi()
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
-	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' 'PART #chat' 'QUIT :bye' > "$D/expS"
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -569,6 +620,12 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi /join #chat: joined, listed as operator, no error in the channel window" "$D/expJ" "$D/scrJ"
 	: > "$D/expAfter"; grep -oE "$errs" "$D/screenAfter" > "$D/scrAfter"
 	check "irssi after JOIN, MODE #chat and WHO #chat: no error in the status window" "$D/expAfter" "$D/scrAfter"
+	printf '%s\n' ':bob!tester@127.0.0.1 PRIVMSG #chat :hello' > "$D/expHello"; grep -o ':bob.*hello' "$D/annOut" | tr -d '\r' > "$D/hello"
+	check "irssi: a line typed in the channel window reaches the other member" "$D/expHello" "$D/hello"
+	printf '%s\n' 'hi bob' > "$D/expChat"; grep -oE "hi bob|psst|$errs" "$D/screenChat" > "$D/scrChat"
+	check "irssi: a channel message shown in the channel window, no error" "$D/expChat" "$D/scrChat"
+	printf '%s\n' '<ann> psst' > "$D/expQuery"; grep -oE "<ann> psst|hi bob|$errs" "$D/screenQuery" > "$D/scrQuery"
+	check "irssi: a private message opens a query window" "$D/expQuery" "$D/scrQuery"
 	printf '%s\n' '[(status)]' > "$D/expPart"; grep -oE "\[\(status\)\]|\[#chat\]|$errs" "$D/screenPart" > "$D/scrPart"
 	check "irssi /part #chat: its window closed (M-2 stays in status), no error" "$D/expPart" "$D/scrPart"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"

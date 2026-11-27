@@ -57,11 +57,16 @@ private:
 	void handleJoin(Client &c, const Message &msg);
 	void handleWho(Client &c, const Message &msg);
 	void handlePart(Client &c, const Message &msg);
+	void handlePrivmsg(Client &c, const Message &msg);
+	void handleNotice(Client &c, const Message &msg);
+	void relayMessage(Client &c, const Message &msg, bool notice);
+	void relayTo(Client &c, const std::string &target, const Message &msg, bool notice);
 	void channelMode(Client &c, const Message &msg);
 	void joinChannel(Client &c, const std::string &name);
 	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);
 	static void applyUserModes(Client &c, const std::string &modes);
 	bool nickInUse(const std::string &nick, const Client &self) const;
+	Client *findNick(const std::string &nick);
 	void tryRegister(Client &c);
 	static void rejectPassword(Client &c, const std::string &reason);
 

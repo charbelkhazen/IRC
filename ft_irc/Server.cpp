@@ -68,6 +68,8 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["JOIN"] = &Server::handleJoin;
 	_handlers["WHO"] = &Server::handleWho;
 	_handlers["PART"] = &Server::handlePart;
+	_handlers["PRIVMSG"] = &Server::handlePrivmsg;
+	_handlers["NOTICE"] = &Server::handleNotice;
 	std::cout << "Listening on port " << port << std::endl;
 }
 
@@ -109,7 +111,7 @@ void Server::appendToOutbuf(Client &c, const std::string &line)
 {
 	if (c.closing)
 		return;
-	c.outbuf += line + "\r\n";
+	c.outbuf += line.substr(0, MAX_LINE) + "\r\n";   // 512 bytes at most, like incoming lines
 }
 
 // connection broken: nothing can be delivered anymore, sweep() removes it this round

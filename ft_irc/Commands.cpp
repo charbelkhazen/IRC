@@ -138,6 +138,15 @@ bool Server::nickInUse(const std::string &nick, const Client &self) const
 	return (false);
 }
 
+// the registered client with this nickname (case-insensitive), or NULL
+Client *Server::findNick(const std::string &nick)
+{
+	for (std::map<int, Client>::iterator it = _clients.begin(); it != _clients.end(); ++it)
+		if (it->second.registered && sameNick(it->second.nickname, nick))
+			return (&it->second);
+	return (NULL);
+}
+
 // 431 no nick, 432 invalid, 433 taken by someone else; otherwise set: silent before
 // registration, announced as :old!user@host NICK new after it
 void Server::handleNick(Client &c, const Message &msg)
@@ -347,4 +356,55 @@ void Server::handleWho(Client &c, const Message &msg)
 				+ (ch->second.ops.count(*it) ? " H@" : " H") + " :0 " + m.realname));
 		}
 	appendToOutbuf(c, serverMsg(c, "315", msg.params[0] + " :End of WHO list"));
+}
+
+// one PRIVMSG/NOTICE target: a channel the sender is in (every other member) or a nickname;
+// errors only for PRIVMSG
+void Server::relayTo(Client &c, const std::string &target, const Message &msg, bool notice)
+{
+	std::string tail = " :" + msg.params[1];
+	if (target.find_first_of("#&") == 0)                 // a channel name (an empty target is a nick)
+	{
+		std::map<std::string, Channel>::iterator ch = _channels.find(lowercase(target));
+		if (ch != _channels.end() && ch->second.members.count(c.fd))
+			sendToChannel(ch->second, ":" + userPrefix(c) + " " + msg.command + " " + ch->second.name + tail, c.fd);
+		else if (!notice && ch == _channels.end())
+			appendToOutbuf(c, serverMsg(c, "401", target + " :No such nick/channel"));
+		else if (!notice)
+			appendToOutbuf(c, serverMsg(c, "404", target + " :Cannot send to channel"));
+	}
+	else if (Client *to = findNick(target))
+		appendToOutbuf(*to, ":" + userPrefix(c) + " " + msg.command + " " + to->nickname + tail);
+	else if (!notice)
+		appendToOutbuf(c, serverMsg(c, "401", target + " :No such nick/channel"));
+}
+
+// PRIVMSG/NOTICE target[,target] :text: 411 no target, 412 no text (NOTICE: silent)
+void Server::relayMessage(Client &c, const Message &msg, bool notice)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		if (!notice)
+			appendToOutbuf(c, serverMsg(c, "411", ":No recipient given (" + msg.command + ")"));
+		return;
+	}
+	if (msg.params.size() < 2 || msg.params[1].empty())
+	{
+		if (!notice)
+			appendToOutbuf(c, serverMsg(c, "412", ":No text to send"));
+		return;
+	}
+	std::vector<std::string> targets = splitList(msg.params[0]);
+	for (size_t i = 0; i < targets.size(); i++)
+		relayTo(c, targets[i], msg, notice);
+}
+
+void Server::handlePrivmsg(Client &c, const Message &msg)
+{
+	relayMessage(c, msg, false);   // errors are sent
+}
+
+void Server::handleNotice(Client &c, const Message &msg)
+{
+	relayMessage(c, msg, true);    // same delivery, no error replies
 }
