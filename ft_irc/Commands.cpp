@@ -25,6 +25,22 @@ static std::string lowercase(std::string s)
 	return (s);
 }
 
+// "#a,,#b" -> {"#a", "", "#b"}: empty entries kept, each command rejects them itself
+static std::vector<std::string> splitList(const std::string &s)
+{
+	std::vector<std::string> items;
+	std::string::size_type start = 0;
+	std::string::size_type comma = s.find(',');
+	while (comma != std::string::npos)
+	{
+		items.push_back(s.substr(start, comma - start));
+		start = comma + 1;
+		comma = s.find(',', start);
+	}
+	items.push_back(s.substr(start));
+	return (items);
+}
+
 // 464 + ERROR, then the connection is closed once both are sent
 void Server::rejectPassword(Client &c, const std::string &reason)
 {
@@ -274,18 +290,40 @@ void Server::handleJoin(Client &c, const Message &msg)
 		appendToOutbuf(c, serverMsg(c, "461", "JOIN :Not enough parameters"));
 		return;
 	}
-	std::string list = msg.params[0] + ",";
-	std::string::size_type start = 0, comma;
-	while ((comma = list.find(',', start)) != std::string::npos)
-	{
-		std::string name = list.substr(start, comma - start);
-		start = comma + 1;
-		if (name.empty())
-			continue;                                 // "#a,,#b": empty entries skipped
-		if (!isValidChannel(name))
-			appendToOutbuf(c, serverMsg(c, "476", name + " :Bad Channel Mask"));
+	std::vector<std::string> names = splitList(msg.params[0]);
+	for (size_t i = 0; i < names.size(); i++)
+		if (!isValidChannel(names[i]))                 // empty entries too
+			appendToOutbuf(c, serverMsg(c, "476", names[i] + " :Bad Channel Mask"));
 		else
-			joinChannel(c, name);
+			joinChannel(c, names[i]);
+}
+
+// PART #a,#b [:reason]: PART to every member including the parter, then it leaves;
+// a channel left empty is deleted
+void Server::handlePart(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "PART :Not enough parameters"));
+		return;
+	}
+	std::string reason = msg.params.size() > 1 ? " :" + msg.params[1] : "";
+	std::vector<std::string> names = splitList(msg.params[0]);
+	for (size_t i = 0; i < names.size(); i++)
+	{
+		std::map<std::string, Channel>::iterator ch = _channels.find(lowercase(names[i]));
+		if (ch == _channels.end())
+			appendToOutbuf(c, serverMsg(c, "403", names[i] + " :No such channel"));
+		else if (!ch->second.members.count(c.fd))
+			appendToOutbuf(c, serverMsg(c, "442", names[i] + " :You're not on that channel"));
+		else
+		{
+			sendToChannel(ch->second, ":" + userPrefix(c) + " PART " + ch->second.name + reason, -1);
+			ch->second.members.erase(c.fd);
+			ch->second.ops.erase(c.fd);
+			if (ch->second.members.empty())
+				_channels.erase(ch);
+		}
 	}
 }
 

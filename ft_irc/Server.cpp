@@ -67,6 +67,7 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["MODE"] = &Server::handleMode;
 	_handlers["JOIN"] = &Server::handleJoin;
 	_handlers["WHO"] = &Server::handleWho;
+	_handlers["PART"] = &Server::handlePart;
 	std::cout << "Listening on port " << port << std::endl;
 }
 

@@ -56,6 +56,7 @@ private:
 	void handleMode(Client &c, const Message &msg);
 	void handleJoin(Client &c, const Message &msg);
 	void handleWho(Client &c, const Message &msg);
+	void handlePart(Client &c, const Message &msg);
 	void channelMode(Client &c, const Message &msg);
 	void joinChannel(Client &c, const std::string &name);
 	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);

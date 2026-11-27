@@ -70,7 +70,10 @@ say() # say <fd> <bytes>: send, then wait until the server has received it (keep
 	local n; n=$(recvs)
 	printf '%s' "$2" >&"$1"
 	wait_until recvs_above "$n"
+	case "$2" in *$'\n') wait_until recv_ended "$n";; esac   # nc -C writes "\r\n" separately
 }
+# recv_ended <n>: a recv after the first n ends the line (logged with a literal \n)
+recv_ended() { grep '^RECV' "$D/server.log" | tail -n +$(($1 + 1)) | grep -q '\\n"$'; }
 rep() { printf "%0${2}d" 0 | tr 0 "$1"; }         # rep <char> <count>
 lines() { printf '%s\r\n' "$@"; }                 # expected client output
 e421() { printf ':ircserv 421 %s %s :Unknown command' "$1" "$2"; }   # e421 <nick> <COMMAND>
@@ -398,7 +401,7 @@ lines ':ircserv CAP * LS :' > "$D/expC0"
 check "registration waits for CAP END" "$D/expC0" "$D/beforeEnd"
 { lines ':ircserv CAP * LS :'; welcome cat cat; } > "$D/expC"
 check "CAP END completes the registration" "$D/expC" "$D/outC"
-say 5 $'USER eve 0 * :E\n'; say 5 $'NICK eve\n'; say 5 $'PASS pw\n'   # PASS too late
+say 5 $'USER eve 0 * :E\n'; say 5 $'NICK eve\n'; printf 'PASS pw\n' >&5   # PASS too late: already closed, not waited for
 lines ':ircserv 464 eve :Password required' 'ERROR :Password required' > "$D/expE"
 check "PASS after NICK + USER: too late, 464 Password required" "$D/expE" "$D/outE"
 exec 7>&- 8>&- 9>&- 5>&-
@@ -465,11 +468,12 @@ say 7 $'JOIN\n'; say 7 $'JOIN foo\n'               # 461, 476
 say 7 $'JOIN #chat\n'                              # created: bob is operator
 say 8 $'JOIN #CHAT\n'                              # same channel (case-insensitive), named as created
 say 7 $'JOIN #chat\n'                              # already in: nothing
-say 7 $'JOIN #a,,#b\n'                             # two channels, empty entry skipped
+say 7 $'JOIN #a,,#b\n'                             # two channels, the empty entry gets 476
 say 7 $'MODE #chat\n'; say 7 $'MODE #nochan\n'     # 324 (no modes yet), 403
 say 7 $'WHO #chat\n'; say 7 $'WHO #nochan\n'; say 7 $'WHO\n'   # 352 per member + 315, 315, 461
 { welcome bob bob; lines ':ircserv 461 bob JOIN :Not enough parameters' ':ircserv 476 bob foo :Bad Channel Mask'
-  joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat'; joined bob '#a' '@bob'; joined bob '#b' '@bob'
+  joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat'; joined bob '#a' '@bob'
+  lines ':ircserv 476 bob  :Bad Channel Mask'; joined bob '#b' '@bob'
   lines ':ircserv 324 bob #chat +' ':ircserv 403 bob #nochan :No such channel' \
 	':ircserv 352 bob #chat bob 127.0.0.1 ircserv bob H@ :0 bob' ':ircserv 352 bob #chat ann 127.0.0.1 ircserv ann H :0 ann' \
 	':ircserv 315 bob #chat :End of WHO list' ':ircserv 315 bob #nochan :End of WHO list' \
@@ -490,6 +494,32 @@ say 9 $'JOIN #chat,#a\n'
 check "JOIN: empty channels were deleted, the next joiner creates them (@)" "$D/expC" "$D/outC"
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
+# ---------- test 20 (step 22): PART ----------
+start_server
+connect A 7; connect B 8; connect C 9
+reg 7 bob; reg 8 ann; reg 9 cat
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'
+say 9 $'PART\n'; say 9 $'PART #nochan\n'; say 9 $'PART #chat\n'   # 461, 403, 442 (not a member)
+say 7 $'PART #chat :bye\n'                         # both members told, the parter too
+say 7 $'JOIN #chat\n'                              # back in, but no longer operator
+say 8 $'PART #chat\n'; say 7 $'PART #chat\n'       # no reason; then empty: deleted
+say 7 $'MODE #chat\n'                              # 403
+say 7 $'JOIN #a,#b\n'; say 7 $'PART #a,#b\n'       # two PARTs; both deleted
+say 7 $'JOIN ,\n'                                  # two empty entries: two 476, nothing joined
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 PART #chat :bye'
+  joined bob '#chat' 'bob ann'; lines ':ann!ann@127.0.0.1 PART #chat' ':bob!bob@127.0.0.1 PART #chat' \
+	':ircserv 403 bob #chat :No such channel'; joined bob '#a' '@bob'; joined bob '#b' '@bob'
+  lines ':bob!bob@127.0.0.1 PART #a' ':bob!bob@127.0.0.1 PART #b' ':ircserv 476 bob  :Bad Channel Mask' ':ircserv 476 bob  :Bad Channel Mask'; } > "$D/expA"
+check "PART: own PART with/without reason, op status cleared, empty channel deleted, lists" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ':bob!bob@127.0.0.1 PART #chat :bye' ':bob!bob@127.0.0.1 JOIN #chat'
+  lines ':ann!ann@127.0.0.1 PART #chat'; } > "$D/expB"
+check "PART: the other members are told, with the reason" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 461 cat PART :Not enough parameters' ':ircserv 403 cat #nochan :No such channel' \
+	":ircserv 442 cat #chat :You're not on that channel"; } > "$D/expC"
+check "PART: 461, 403, 442; a client in no channel receives no PART" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
@@ -512,6 +542,10 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenJoin"
 		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # back to the status window: errors land there
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenAfter"
+		tmux -L "$TMUX_SOCK" send-keys "/part $4" Enter   # from the status window
+		for i in $(seq 1 50); do grep -q "LINE .*\"PART $4" "$D/server.log" && break; sleep 0.1; done
+		sleep 0.3; tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3   # window 2 (#chat) should be gone
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenPart"
 	fi
 	if [ -n "$3" ]; then                           # then /quit <reason>: irssi exits, the server closes
 		tmux -L "$TMUX_SOCK" send-keys "/quit $3" Enter
@@ -520,12 +554,12 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #)' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
-	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' 'QUIT :bye' > "$D/expS"
+	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' 'PART #chat' 'QUIT :bye' > "$D/expS"
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -535,6 +569,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi /join #chat: joined, listed as operator, no error in the channel window" "$D/expJ" "$D/scrJ"
 	: > "$D/expAfter"; grep -oE "$errs" "$D/screenAfter" > "$D/scrAfter"
 	check "irssi after JOIN, MODE #chat and WHO #chat: no error in the status window" "$D/expAfter" "$D/scrAfter"
+	printf '%s\n' '[(status)]' > "$D/expPart"; grep -oE "\[\(status\)\]|\[#chat\]|$errs" "$D/screenPart" > "$D/scrPart"
+	check "irssi /part #chat: its window closed (M-2 stays in status), no error" "$D/expPart" "$D/scrPart"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"
 	grep -oE 'Capabilities supported:|Welcome to the Internet Relay Network [^ ]*|Unknown command|Invalid CAP command|Not enough parameters|Password (incorrect|required)|[Nn]ickname|reregister|not registered|Unknown MODE flag' "$D/screen" > "$D/scr"
 	check "irssi: registered (001 shown), no error at all (Phase 3 done)" "$D/expScr" "$D/scr"
