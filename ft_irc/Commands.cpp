@@ -513,3 +513,47 @@ void Server::handleInvite(Client &c, const Message &msg)
 		appendToOutbuf(*to, ":" + userPrefix(c) + " INVITE " + to->nickname + " " + it->second.name);
 	}
 }
+
+// the member of ch with this nickname (case-insensitive), or -1
+int Server::memberByNick(const Channel &ch, const std::string &nick)
+{
+	for (std::set<int>::const_iterator it = ch.members.begin(); it != ch.members.end(); ++it)
+		if (sameNick(_clients[*it].nickname, nick))
+			return (*it);
+	return (-1);
+}
+
+// KICK #chan nick [:reason]: an operator ejects one member; KICK to every member, the
+// kicked one included (default reason: the kicker's nick), then it leaves the channel
+void Server::handleKick(Client &c, const Message &msg)
+{
+	if (msg.params.size() < 2)
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "KICK :Not enough parameters"));
+		return;
+	}
+	std::map<std::string, Channel>::iterator it = _channels.find(lowercase(msg.params[0]));
+	if (it == _channels.end())
+	{
+		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
+		return;
+	}
+	Channel &ch = it->second;
+	int target = memberByNick(ch, msg.params[1]);
+	if (!ch.members.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "442", ch.name + " :You're not on that channel"));
+	else if (!ch.ops.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "482", ch.name + " :You're not channel operator"));
+	else if (target == -1)
+		appendToOutbuf(c, serverMsg(c, "441", msg.params[1] + " " + ch.name + " :They aren't on that channel"));
+	else
+	{
+		std::string reason = msg.params.size() > 2 ? msg.params[2] : c.nickname;
+		sendToChannel(ch, ":" + userPrefix(c) + " KICK " + ch.name + " " + _clients[target].nickname
+			+ " :" + reason, -1);
+		ch.members.erase(target);
+		ch.ops.erase(target);
+		if (ch.members.empty())
+			_channels.erase(it);
+	}
+}

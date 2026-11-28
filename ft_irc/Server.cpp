@@ -73,6 +73,7 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["NAMES"] = &Server::handleNames;
 	_handlers["TOPIC"] = &Server::handleTopic;
 	_handlers["INVITE"] = &Server::handleInvite;
+	_handlers["KICK"] = &Server::handleKick;
 	std::cout << "Listening on port " << port << std::endl;
 }
 

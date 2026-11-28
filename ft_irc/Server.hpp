@@ -61,6 +61,8 @@ private:
 	void handleNames(Client &c, const Message &msg);
 	void handleTopic(Client &c, const Message &msg);
 	void handleInvite(Client &c, const Message &msg);
+	void handleKick(Client &c, const Message &msg);
+	int memberByNick(const Channel &ch, const std::string &nick);
 	void sendNames(Client &c, const std::string &name);
 	void handlePrivmsg(Client &c, const Message &msg);
 	void handleNotice(Client &c, const Message &msg);

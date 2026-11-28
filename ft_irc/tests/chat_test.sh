@@ -667,6 +667,44 @@ check "INVITE: an unregistered client receives nothing" "$D/expD" "$D/outD"
 exec 7>&- 8>&- 9>&- 10>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 26 (step 28): KICK ----------
+start_server
+connect A 7; connect B 8; connect C 9; connect D 10
+reg 7 bob; reg 8 ann; reg 9 cat; reg 10 dee
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'; say 10 $'JOIN #chat\n'   # bob is the operator
+say 7 $'KICK\n'; say 7 $'KICK #chat\n'; say 7 $'KICK #nochan ann\n'   # 461, 461, 403
+say 9 $'KICK #chat ann\n'                         # 442: cat is not in #chat
+say 8 $'KICK #chat bob\n'                         # 482: ann is not an operator
+say 7 $'KICK #chat nobody\n'; say 7 $'KICK #chat cat\n'   # 441, 441
+say 7 $'KICK #CHAT ANN :bye\n'                    # every member told, ann too; stored names
+say 7 $'PRIVMSG #chat :x\n'                       # ann is out: dee only
+say 7 $'KICK #chat dee\n'                         # default reason: the kicker's nick
+say 8 $'JOIN #chat\n'                             # back, not an operator
+say 7 $'KICK #chat bob\n'                         # the operator kicks himself
+say 7 $'JOIN #chat\n'                             # back without @ (op status cleared)
+say 7 $'KICK #chat ann\n'                         # 482: no longer an operator
+say 7 $'JOIN #solo\n'; say 7 $'KICK #solo bob\n'   # last member out: #solo deleted
+say 7 $'MODE #solo\n'                             # 403
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' ':dee!dee@127.0.0.1 JOIN #chat' \
+	':ircserv 461 bob KICK :Not enough parameters' ':ircserv 461 bob KICK :Not enough parameters' \
+	':ircserv 403 bob #nochan :No such channel' ":ircserv 441 bob nobody #chat :They aren't on that channel" \
+	":ircserv 441 bob cat #chat :They aren't on that channel" ':bob!bob@127.0.0.1 KICK #chat ann :bye' \
+	':bob!bob@127.0.0.1 KICK #chat dee :bob' ':ann!ann@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 KICK #chat bob :bob'
+  joined bob '#chat' 'bob ann'; lines ":ircserv 482 bob #chat :You're not channel operator"; joined bob '#solo' '@bob'
+  lines ':bob!bob@127.0.0.1 KICK #solo bob :bob' ':ircserv 403 bob #solo :No such channel'; } > "$D/expA"
+check "KICK: 461, 403, 441; reason (default: kicker); a kicked operator loses @; last member out: deleted" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ':dee!dee@127.0.0.1 JOIN #chat' \
+	":ircserv 482 ann #chat :You're not channel operator" ':bob!bob@127.0.0.1 KICK #chat ann :bye'
+  joined ann '#chat' '@bob ann'; lines ':bob!bob@127.0.0.1 KICK #chat bob :bob' ':bob!bob@127.0.0.1 JOIN #chat'; } > "$D/expB"
+check "KICK: 482 for a non-operator; the kicked member is told, then out of the channel" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ":ircserv 442 cat #chat :You're not on that channel"; } > "$D/expC"
+check "KICK: 442 for a non-member" "$D/expC" "$D/outC"
+{ welcome dee dee; joined dee '#chat' '@bob ann dee'; lines ':bob!bob@127.0.0.1 KICK #chat ann :bye' \
+	':bob!bob@127.0.0.1 PRIVMSG #chat :x' ':bob!bob@127.0.0.1 KICK #chat dee :bob'; } > "$D/expD"
+check "KICK: the other members are told; messages no longer reach the kicked one" "$D/expD" "$D/outD"
+exec 7>&- 8>&- 9>&- 10>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -705,6 +743,9 @@ run_irssi()
 		say 7 $'PRIVMSG #chat :hi bob\n'; say 7 $'PRIVMSG bob :psst\n'; sleep 0.5
 		tmux -L "$TMUX_SOCK" send-keys "/topic hello" Enter
 		wait_until grep -q 'TOPIC #chat :hello' "$D/outA"; sleep 0.3
+		tmux -L "$TMUX_SOCK" send-keys "/kick ann bye" Enter
+		wait_long grep -q 'KICK #chat ann :bye' "$D/outA"   # irssi spaces commands ~2.2 s apart
+		say 7 $'JOIN #chat\n'; sleep 0.3               # back: the peer QUIT check below needs her
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenChat"
 		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
@@ -726,13 +767,13 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #|INVITE )' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #|INVITE |KICK #)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'KICK #chat ann :bye' 'JOIN #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -751,6 +792,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf '%s\n' 'Inviting ann to #chat' 'ann invites you to #side' > "$D/expInvScr"
 	grep -oE "Inviting ann to #chat|ann invites you to #side|$errs" "$D/screenInvite" > "$D/invScr"
 	check "irssi: 341 shown (Inviting ann), ann's invitation shown, no error" "$D/expInvScr" "$D/invScr"
+	printf '%s\n' 'ann was kicked from #chat by bob [bye]' > "$D/expKick"; grep -oE "ann was kicked from #chat by bob \[bye\]|$errs" "$D/screenChat" > "$D/scrKick"
+	check "irssi /kick ann bye: shown in the channel window, no error" "$D/expKick" "$D/scrKick"
 	printf '%s\n' 'bob changed the topic of #chat to: hello' > "$D/expTopic"; grep -oE "bob changed the topic of #chat to: hello|$errs" "$D/screenChat" > "$D/scrTopic"
 	check "irssi /topic: set, shown in the channel window, no error" "$D/expTopic" "$D/scrTopic"
 	printf '%s\n' '-!- @bob ann' > "$D/expNames"; grep -oE -- '-!- @bob ann' "$D/screenChat" > "$D/scrNames"
