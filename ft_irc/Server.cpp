@@ -115,10 +115,11 @@ void Server::appendToOutbuf(Client &c, const std::string &line)
 }
 
 // connection broken: nothing can be delivered anymore, sweep() removes it this round
-static void drop(Client &c)
+void Server::drop(Client &c)
 {
 	c.outbuf.clear();
 	c.closing = true;
+	quitChannels(c, "Connection closed");   // the others learn it now, not at removal
 }
 
 // builds ":ircserv <command> <target> <text>" (appends nothing): a numeric or a command
@@ -195,15 +196,7 @@ void Server::disconnectClient(int fd)
 	std::map<int, Client>::iterator it = _clients.find(fd);
 	if (it == _clients.end())
 		return;
-	for (std::map<std::string, Channel>::iterator ch = _channels.begin(); ch != _channels.end(); )
-	{
-		ch->second.members.erase(fd);
-		ch->second.ops.erase(fd);
-		if (ch->second.members.empty())
-			_channels.erase(ch++);                    // erase(it++): it stays valid
-		else
-			++ch;
-	}
+	quitChannels(it->second, "");                 // no ghost; normally already out: sends nothing
 	_clients.erase(it);
 	close(fd);
 }

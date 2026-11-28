@@ -199,6 +199,30 @@ void Server::handleQuit(Client &c, const Message &msg)
 	std::string reason = msg.params.empty() ? "Client Quit" : "Quit: " + msg.params[0];
 	appendToOutbuf(c, "ERROR :Closing Link: " + c.host + " (" + reason + ")");
 	c.closing = true;
+	quitChannels(c, reason);
+}
+
+// ":nick!user@host QUIT :reason" once to each client sharing a channel with c (a set: two
+// shared channels, one QUIT), then c leaves every channel; an empty one is deleted
+void Server::quitChannels(Client &c, const std::string &reason)
+{
+	std::set<int> peers;
+	std::map<std::string, Channel>::iterator ch;
+	for (ch = _channels.begin(); ch != _channels.end(); ++ch)
+		if (ch->second.members.count(c.fd))
+			peers.insert(ch->second.members.begin(), ch->second.members.end());
+	peers.erase(c.fd);                                // not to the quitter
+	for (std::set<int>::iterator it = peers.begin(); it != peers.end(); ++it)
+		appendToOutbuf(_clients[*it], ":" + userPrefix(c) + " QUIT :" + reason);
+	for (ch = _channels.begin(); ch != _channels.end(); )
+	{
+		ch->second.members.erase(c.fd);
+		ch->second.ops.erase(c.fd);
+		if (ch->second.members.empty())
+			_channels.erase(ch++);                    // erase(it++): it stays valid
+		else
+			++ch;
+	}
 }
 
 // user modes: only i exists; the actual changes are echoed back, an unknown letter gets

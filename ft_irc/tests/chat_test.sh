@@ -560,6 +560,36 @@ echo 'leaked 0/5, ERROR 5/5' > "$D/expRace"
 check "PRIVMSG to a client that just sent QUIT: dropped, never after its ERROR" "$D/expRace" "$D/race"
 kill "$SRV" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 22 (step 24): QUIT reaches the channel peers ----------
+start_server
+connect A 7; connect B 8; connect C 9; connect D 10; connect E 11
+reg 7 bob; reg 8 ann; reg 9 cat; reg 10 dee
+say 11 $'NICK zed\n'                              # never registered
+say 7 $'JOIN #chat,#b\n'; say 8 $'JOIN #chat,#b\n'; say 9 $'JOIN #chat\n'
+say 7 $'QUIT :bye\n'                              # ann shares 2 channels: told once; dee: not at all
+say 8 $'WHO #chat\n'                              # bob already out of the channel
+say 11 $'QUIT\n'                                  # unregistered: nobody told
+say 9 $'QUIT\n'                                   # no reason
+say 10 $'JOIN #chat\n'
+{ welcome dee dee; joined dee '#chat' 'ann dee'; } > "$D/expD"
+check "QUIT: a client sharing no channel is not told" "$D/expD" "$D/outD"
+kill "$PID_D"                                      # connection lost, no QUIT sent
+{ welcome bob bob; joined bob '#chat' '@bob'; joined bob '#b' '@bob'
+  lines ':ann!ann@127.0.0.1 JOIN #chat' ':ann!ann@127.0.0.1 JOIN #b' ':cat!cat@127.0.0.1 JOIN #chat' \
+	'ERROR :Closing Link: 127.0.0.1 (Quit: bye)'; } > "$D/expA"
+check "QUIT: the quitter gets only its ERROR, not its own QUIT" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; joined ann '#b' '@bob ann'
+  lines ':cat!cat@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 QUIT :Quit: bye' \
+	':ircserv 352 ann #chat ann 127.0.0.1 ircserv ann H :0 ann' ':ircserv 352 ann #chat cat 127.0.0.1 ircserv cat H :0 cat' \
+	':ircserv 315 ann #chat :End of WHO list' ':cat!cat@127.0.0.1 QUIT :Client Quit' ':dee!dee@127.0.0.1 JOIN #chat' \
+	':dee!dee@127.0.0.1 QUIT :Connection closed'; } > "$D/expB"
+check "QUIT: once per peer, removed at once, no reason = Client Quit, lost link = Connection closed" "$D/expB" "$D/outB"
+{ welcome cat cat; joined cat '#chat' '@bob ann cat'
+  lines ':bob!bob@127.0.0.1 QUIT :Quit: bye' 'ERROR :Closing Link: 127.0.0.1 (Client Quit)'; } > "$D/expC"
+check "QUIT: every peer is told" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&- 10>&- 11>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_E" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -590,6 +620,9 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
 		tmux -L "$TMUX_SOCK" send-keys "/window close" Enter; sleep 0.3   # else it becomes window 2 after /part
+		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
+		say 7 $'QUIT :bye\n'; sleep 0.5               # ann leaves: shown in the channel window
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenPeerQuit"
 		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3
 		cp "$D/outA" "$D/annOut"; exec 7>&-; kill "$PID_A" 2>/dev/null
 		tmux -L "$TMUX_SOCK" send-keys "/part $4" Enter   # from the status window
@@ -610,7 +643,7 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -626,6 +659,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi: a channel message shown in the channel window, no error" "$D/expChat" "$D/scrChat"
 	printf '%s\n' '<ann> psst' > "$D/expQuery"; grep -oE "<ann> psst|hi bob|$errs" "$D/screenQuery" > "$D/scrQuery"
 	check "irssi: a private message opens a query window" "$D/expQuery" "$D/scrQuery"
+	printf '%s\n' 'ann [ann@127.0.0.1] has quit [Quit: bye]' > "$D/expPQ"; grep -oE "ann \[[^]]*\] has quit \[[^]]*\]|$errs" "$D/screenPeerQuit" > "$D/scrPQ"
+	check "irssi: a peer's QUIT shown in the channel window, no error" "$D/expPQ" "$D/scrPQ"
 	printf '%s\n' '[(status)]' > "$D/expPart"; grep -oE "\[\(status\)\]|\[#chat\]|$errs" "$D/screenPart" > "$D/scrPart"
 	check "irssi /part #chat: its window closed (M-2 stays in status), no error" "$D/expPart" "$D/scrPart"
 	printf '%s\n' 'Capabilities supported:' 'Welcome to the Internet Relay Network bob!tester@127.0.0.1' > "$D/expScr"

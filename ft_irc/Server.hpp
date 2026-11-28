@@ -37,6 +37,7 @@ private:
 	void acceptClient();
 	void disconnectClient(int fd);
 	void sweep();
+	void drop(Client &c);
 	void buildPollSet(std::vector<struct pollfd> &pfds) const;
 	void handleEvent(const struct pollfd &p);
 	void handleRead(int fd, Client &c);
@@ -64,6 +65,7 @@ private:
 	void channelMode(Client &c, const Message &msg);
 	void joinChannel(Client &c, const std::string &name);
 	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);
+	void quitChannels(Client &c, const std::string &reason);
 	static void applyUserModes(Client &c, const std::string &modes);
 	bool nickInUse(const std::string &nick, const Client &self) const;
 	Client *findNick(const std::string &nick);
