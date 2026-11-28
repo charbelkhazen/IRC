@@ -11,7 +11,7 @@ struct Channel
 	std::string name;       // as first written, e.g. "#Chat"
 	std::set<int> members;
 	std::set<int> ops;      // channel operators: '@' in NAMES
-	std::string topic;      // empty until TOPIC (Phase 5)
+	std::string topic;      // empty: none (set or cleared by TOPIC)
 };
 
 #endif

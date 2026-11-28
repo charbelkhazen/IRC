@@ -71,6 +71,7 @@ Server::Server(const char *port, const std::string &password)
 	_handlers["PRIVMSG"] = &Server::handlePrivmsg;
 	_handlers["NOTICE"] = &Server::handleNotice;
 	_handlers["NAMES"] = &Server::handleNames;
+	_handlers["TOPIC"] = &Server::handleTopic;
 	std::cout << "Listening on port " << port << std::endl;
 }
 

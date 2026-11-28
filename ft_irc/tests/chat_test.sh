@@ -611,6 +611,35 @@ check "NAMES: public to non-members, stored name, unknown = just 366, lists, no 
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 24 (step 26): TOPIC ----------
+start_server
+connect A 7; connect B 8; connect C 9
+reg 7 bob; reg 8 ann; reg 9 cat
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'
+say 7 $'TOPIC\n'; say 7 $'TOPIC #nochan\n'        # 461, 403
+say 8 $'TOPIC #chat\n'                            # 331: none yet
+say 7 $'TOPIC #chat :hello world\n'               # set: every member told, the setter too
+say 9 $'TOPIC #chat\n'                            # not a member: may view (332)
+say 9 $'TOPIC #chat :x\n'                         # but not set: 442
+say 9 $'TOPIC #CHAT\n'                            # unchanged, under the stored name
+say 9 $'JOIN #chat\n'                             # 332 between JOIN and the names
+say 7 $'TOPIC #chat :\n'                          # empty text: cleared
+say 8 $'TOPIC #chat\n'                            # 331 again
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' \
+	':ircserv 461 bob TOPIC :Not enough parameters' ':ircserv 403 bob #nochan :No such channel' \
+	':bob!bob@127.0.0.1 TOPIC #chat :hello world' ':cat!cat@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 TOPIC #chat :'; } > "$D/expA"
+check "TOPIC: 461, 403; the setter gets its own TOPIC; an empty text clears it" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ':ircserv 331 ann #chat :No topic is set' \
+	':bob!bob@127.0.0.1 TOPIC #chat :hello world' ':cat!cat@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 TOPIC #chat :' \
+	':ircserv 331 ann #chat :No topic is set'; } > "$D/expB"
+check "TOPIC: 331 when none, members told of changes, 331 after clearing" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 332 cat #chat :hello world' ":ircserv 442 cat #chat :You're not on that channel" \
+	':ircserv 332 cat #chat :hello world' ':cat!cat@127.0.0.1 JOIN #chat' ':ircserv 332 cat #chat :hello world' \
+	':ircserv 353 cat = #chat :@bob ann cat' ':ircserv 366 cat #chat :End of /NAMES list' ':bob!bob@127.0.0.1 TOPIC #chat :'; } > "$D/expC"
+check "TOPIC: a non-member may view (332) but not set (442); JOIN shows the topic" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -639,6 +668,8 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" send-keys "hello" Enter
 		wait_until grep -q 'PRIVMSG #chat :hello' "$D/outA"
 		say 7 $'PRIVMSG #chat :hi bob\n'; say 7 $'PRIVMSG bob :psst\n'; sleep 0.5
+		tmux -L "$TMUX_SOCK" send-keys "/topic hello" Enter
+		wait_until grep -q 'TOPIC #chat :hello' "$D/outA"; sleep 0.3
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenChat"
 		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
@@ -660,13 +691,13 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #)' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'NAMES #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -676,10 +707,12 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi /join #chat: joined, listed as operator, no error in the channel window" "$D/expJ" "$D/scrJ"
 	: > "$D/expAfter"; grep -oE "$errs" "$D/screenAfter" > "$D/scrAfter"
 	check "irssi after JOIN, MODE #chat and WHO #chat: no error in the status window" "$D/expAfter" "$D/scrAfter"
-	printf '%s\n' ':bob!tester@127.0.0.1 PRIVMSG #chat :hello' > "$D/expHello"; grep -o ':bob.*hello' "$D/annOut" | tr -d '\r' > "$D/hello"
+	printf '%s\n' ':bob!tester@127.0.0.1 PRIVMSG #chat :hello' > "$D/expHello"; grep -o ':bob[^ ]* PRIVMSG #chat :hello' "$D/annOut" | tr -d '\r' > "$D/hello"
 	check "irssi: a line typed in the channel window reaches the other member" "$D/expHello" "$D/hello"
 	printf '%s\n' 'hi bob' > "$D/expChat"; grep -oE "hi bob|psst|$errs" "$D/screenChat" > "$D/scrChat"
 	check "irssi: a channel message shown in the channel window, no error" "$D/expChat" "$D/scrChat"
+	printf '%s\n' 'bob changed the topic of #chat to: hello' > "$D/expTopic"; grep -oE "bob changed the topic of #chat to: hello|$errs" "$D/screenChat" > "$D/scrTopic"
+	check "irssi /topic: set, shown in the channel window, no error" "$D/expTopic" "$D/scrTopic"
 	printf '%s\n' '-!- @bob ann' > "$D/expNames"; grep -oE -- '-!- @bob ann' "$D/screenChat" > "$D/scrNames"
 	check "irssi /quote NAMES #chat: our 353 shown (@bob ann), no error" "$D/expNames" "$D/scrNames"
 	printf '%s\n' '<ann> psst' > "$D/expQuery"; grep -oE "<ann> psst|hi bob|$errs" "$D/screenQuery" > "$D/scrQuery"

@@ -59,6 +59,7 @@ private:
 	void handleWho(Client &c, const Message &msg);
 	void handlePart(Client &c, const Message &msg);
 	void handleNames(Client &c, const Message &msg);
+	void handleTopic(Client &c, const Message &msg);
 	void sendNames(Client &c, const std::string &name);
 	void handlePrivmsg(Client &c, const Message &msg);
 	void handleNotice(Client &c, const Message &msg);

@@ -459,3 +459,30 @@ void Server::handleNotice(Client &c, const Message &msg)
 {
 	relayMessage(c, msg, true);    // same delivery, no error replies
 }
+
+// TOPIC #chan: view (anyone: channels are public) → 331 / 332;
+// TOPIC #chan :text: set by a member (empty text clears it), TOPIC to every member
+// (+t, operators only: step 30)
+void Server::handleTopic(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "TOPIC :Not enough parameters"));
+		return;
+	}
+	std::map<std::string, Channel>::iterator it = _channels.find(lowercase(msg.params[0]));
+	if (it == _channels.end())
+		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
+	else if (msg.params.size() < 2 && it->second.topic.empty())
+		appendToOutbuf(c, serverMsg(c, "331", it->second.name + " :No topic is set"));
+	else if (msg.params.size() < 2)
+		appendToOutbuf(c, serverMsg(c, "332", it->second.name + " :" + it->second.topic));
+	else if (!it->second.members.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "442", it->second.name + " :You're not on that channel"));
+	else
+	{
+		it->second.topic = msg.params[1];
+		sendToChannel(it->second, ":" + userPrefix(c) + " TOPIC " + it->second.name + " :"
+			+ it->second.topic, -1);
+	}
+}

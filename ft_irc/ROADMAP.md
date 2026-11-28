@@ -84,11 +84,11 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 - [x] 25b. Standalone `NAMES #a,#b`: the 353 + 366 code moved out of `joinChannel` into `sendNames(c, name)`; public to non-members (no secret modes); unknown channel → just 366; no parameter → `366 *` (no listing of every channel). irssi's `/names` uses its cached list and sends nothing: tested with `/quote NAMES #chat`
 
 ## Phase 5: operator commands
-- [ ] 26. `TOPIC #c [:new]`: view → 331/332; set → 442, 482 if +t and not op; send TOPIC to the members
+- [x] 26. `TOPIC #c [:new]`: 461, 403; view by anyone (channels are public) → 331/332 under the stored name; set by a member (else 442), `TOPIC #c :` clears it; TOPIC to every member including the setter. The 482 check (+t, operators only) moved to step 30, when +t can be set
 - [ ] 27. `INVITE nick #c`: 461, 401, 403, 442, 482, 443; add to the invite list; 341 to the inviter; INVITE to the target
 - [ ] 28. `KICK #c nick [:reason]`: 461, 403, 442, 482, 441; KICK to everyone including the kicked client, then remove
 - [~] 29. `MODE #c` → 324 `+itkl [key] [limit]`: query done in step 21 (`+` only); report the flags once step 30 sets them
-- [ ] 30. `MODE #c +-flags params`: walk the characters tracking the sign; i/t take no param, k on +, o on both (401/441), l a positive number on +; 482, 472, 461; send the changes actually applied as one MODE line. irssi sends `MODE #chan b` (ban list query) after a JOIN by someone else: today no reply, answer `368 <chan> :End of channel ban list` (no bans exist)
+- [ ] 30. `MODE #c +-flags params` (+t also adds the 482 check to TOPIC, step 26): walk the characters tracking the sign; i/t take no param, k on +, o on both (401/441), l a positive number on +; 482, 472, 461; send the changes actually applied as one MODE line. irssi sends `MODE #chan b` (ban list query) after a JOIN by someone else: today no reply, answer `368 <chan> :End of channel ban list` (no bans exist)
 - [ ] 30b. JOIN checks moved from step 21: 475 (+k, wrong or missing key), 473 (+i, not invited), 471 (+l, full); a used invite is removed
 
 ## Phase 6: hardening
