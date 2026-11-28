@@ -307,12 +307,39 @@ void Server::joinChannel(Client &c, const std::string &name)
 	sendToChannel(ch, ":" + userPrefix(c) + " JOIN " + ch.name, -1);
 	if (!ch.topic.empty())
 		appendToOutbuf(c, serverMsg(c, "332", ch.name + " :" + ch.topic));
+	sendNames(c, ch.name);
+}
+
+// 353 (the members, @ before ops) if the channel exists, then always 366
+void Server::sendNames(Client &c, const std::string &name)
+{
+	std::map<std::string, Channel>::iterator ch = _channels.find(lowercase(name));
+	if (ch == _channels.end())
+	{
+		appendToOutbuf(c, serverMsg(c, "366", name + " :End of /NAMES list"));
+		return;
+	}
 	std::string names;
-	for (std::set<int>::const_iterator it = ch.members.begin(); it != ch.members.end(); ++it)
-		names += (names.empty() ? "" : " ") + std::string(ch.ops.count(*it) ? "@" : "")
+	for (std::set<int>::const_iterator it = ch->second.members.begin();
+		it != ch->second.members.end(); ++it)
+		names += (names.empty() ? "" : " ") + std::string(ch->second.ops.count(*it) ? "@" : "")
 			+ _clients[*it].nickname;
-	appendToOutbuf(c, serverMsg(c, "353", "= " + ch.name + " :" + names));
-	appendToOutbuf(c, serverMsg(c, "366", ch.name + " :End of /NAMES list"));
+	appendToOutbuf(c, serverMsg(c, "353", "= " + ch->second.name + " :" + names));
+	appendToOutbuf(c, serverMsg(c, "366", ch->second.name + " :End of /NAMES list"));
+}
+
+// NAMES #a,#b: every channel is public (no secret modes), so anyone may ask;
+// no channel given → just 366 * (no listing of every channel and user)
+void Server::handleNames(Client &c, const Message &msg)
+{
+	if (msg.params.empty() || msg.params[0].empty())
+	{
+		appendToOutbuf(c, serverMsg(c, "366", "* :End of /NAMES list"));
+		return;
+	}
+	std::vector<std::string> names = splitList(msg.params[0]);
+	for (size_t i = 0; i < names.size(); i++)
+		sendNames(c, names[i]);
 }
 
 // JOIN #a,#b [keys]: keys are ignored until channel keys exist (Phase 5)

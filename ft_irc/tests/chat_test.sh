@@ -590,6 +590,27 @@ check "QUIT: every peer is told" "$D/expC" "$D/outC"
 exec 7>&- 8>&- 9>&- 10>&- 11>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_E" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 23 (step 25b): NAMES ----------
+start_server
+connect A 7; connect B 8; connect C 9
+reg 7 bob; reg 8 ann; reg 9 cat
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'
+say 8 $'NAMES #chat\n'                            # member
+say 9 $'NAMES #CHAT\n'                            # not a member (public), stored name
+say 9 $'NAMES #nochan\n'                          # just 366
+say 9 $'NAMES #chat,#nochan\n'
+say 9 $'NAMES\n'                                  # just 366 *
+{ welcome ann ann; joined ann '#chat' '@bob ann'
+  lines ':ircserv 353 ann = #chat :@bob ann' ':ircserv 366 ann #chat :End of /NAMES list'; } > "$D/expB"
+check "NAMES: 353 (@ before ops) + 366" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 353 cat = #chat :@bob ann' ':ircserv 366 cat #chat :End of /NAMES list' \
+	':ircserv 366 cat #nochan :End of /NAMES list' \
+	':ircserv 353 cat = #chat :@bob ann' ':ircserv 366 cat #chat :End of /NAMES list' ':ircserv 366 cat #nochan :End of /NAMES list' \
+	':ircserv 366 cat * :End of /NAMES list'; } > "$D/expC"
+check "NAMES: public to non-members, stored name, unknown = just 366, lists, no param = 366 *" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -613,6 +634,8 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenAfter"
 		connect A 7; reg 7 ann; say 7 $'JOIN #chat\n'   # an nc user to chat with
 		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
+		tmux -L "$TMUX_SOCK" send-keys "/quote NAMES #chat" Enter   # /names alone uses irssi's cached list
+		wait_until grep -q 'LINE .*"NAMES #chat"' "$D/server.log"; sleep 0.3
 		tmux -L "$TMUX_SOCK" send-keys "hello" Enter
 		wait_until grep -q 'PRIVMSG #chat :hello' "$D/outA"
 		say 7 $'PRIVMSG #chat :hi bob\n'; say 7 $'PRIVMSG bob :psst\n'; sleep 0.5
@@ -637,13 +660,13 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #)' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'NAMES #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -657,6 +680,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi: a line typed in the channel window reaches the other member" "$D/expHello" "$D/hello"
 	printf '%s\n' 'hi bob' > "$D/expChat"; grep -oE "hi bob|psst|$errs" "$D/screenChat" > "$D/scrChat"
 	check "irssi: a channel message shown in the channel window, no error" "$D/expChat" "$D/scrChat"
+	printf '%s\n' '-!- @bob ann' > "$D/expNames"; grep -oE -- '-!- @bob ann' "$D/screenChat" > "$D/scrNames"
+	check "irssi /quote NAMES #chat: our 353 shown (@bob ann), no error" "$D/expNames" "$D/scrNames"
 	printf '%s\n' '<ann> psst' > "$D/expQuery"; grep -oE "<ann> psst|hi bob|$errs" "$D/screenQuery" > "$D/scrQuery"
 	check "irssi: a private message opens a query window" "$D/expQuery" "$D/scrQuery"
 	printf '%s\n' 'ann [ann@127.0.0.1] has quit [Quit: bye]' > "$D/expPQ"; grep -oE "ann \[[^]]*\] has quit \[[^]]*\]|$errs" "$D/screenPeerQuit" > "$D/scrPQ"
