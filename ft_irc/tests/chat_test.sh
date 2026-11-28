@@ -640,6 +640,33 @@ check "TOPIC: a non-member may view (332) but not set (442); JOIN shows the topi
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 25 (step 27): INVITE ----------
+start_server
+connect A 7; connect B 8; connect C 9; connect D 10
+reg 7 bob; reg 8 ann; reg 9 cat
+say 10 $'NICK zed\n'                              # never registered
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'
+say 7 $'INVITE\n'; say 7 $'INVITE cat\n'          # 461, 461
+say 7 $'INVITE nobody #chat\n'; say 7 $'INVITE zed #chat\n'   # 401, 401 (unregistered)
+say 7 $'INVITE cat #nochan\n'                     # 403
+say 9 $'INVITE ann #chat\n'                       # 442: cat is not in #chat
+say 7 $'INVITE ann #chat\n'                       # 443: ann already in
+say 7 $'INVITE CAT #CHAT\n'                       # 341 + INVITE to cat only, stored names
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' \
+	':ircserv 461 bob INVITE :Not enough parameters' ':ircserv 461 bob INVITE :Not enough parameters' \
+	':ircserv 401 bob nobody :No such nick/channel' ':ircserv 401 bob zed :No such nick/channel' \
+	':ircserv 403 bob #nochan :No such channel' ':ircserv 443 bob ann #chat :is already on channel' \
+	':ircserv 341 bob cat #chat'; } > "$D/expA"
+check "INVITE: 461, 401 (unregistered too), 403, 443; 341 to the inviter, stored names" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; } > "$D/expB"
+check "INVITE: the channel's members are not told" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ":ircserv 442 cat #chat :You're not on that channel" ':bob!bob@127.0.0.1 INVITE cat #chat'; } > "$D/expC"
+check "INVITE: 442 for a non-member; the target gets the INVITE" "$D/expC" "$D/outC"
+: > "$D/expD"
+check "INVITE: an unregistered client receives nothing" "$D/expD" "$D/outD"
+exec 7>&- 8>&- 9>&- 10>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -661,7 +688,15 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenJoin"
 		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # back to the status window: errors land there
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenAfter"
-		connect A 7; reg 7 ann; say 7 $'JOIN #chat\n'   # an nc user to chat with
+		connect A 7; reg 7 ann                         # an nc user to chat with
+		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
+		tmux -L "$TMUX_SOCK" send-keys "/invite ann" Enter   # before ann is in #chat (else 443)
+		wait_until grep -q 'INVITE ann #chat' "$D/outA"
+		say 7 $'JOIN #side\n'; say 7 $'INVITE bob #side\n'; sleep 0.5
+		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # irssi shows 341 and invitations there
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenInvite"
+		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
+		say 7 $'JOIN #chat\n'
 		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
 		tmux -L "$TMUX_SOCK" send-keys "/quote NAMES #chat" Enter   # /names alone uses irssi's cached list
 		wait_until grep -q 'LINE .*"NAMES #chat"' "$D/server.log"; sleep 0.3
@@ -691,13 +726,13 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #)' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #|INVITE )' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -711,6 +746,11 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	check "irssi: a line typed in the channel window reaches the other member" "$D/expHello" "$D/hello"
 	printf '%s\n' 'hi bob' > "$D/expChat"; grep -oE "hi bob|psst|$errs" "$D/screenChat" > "$D/scrChat"
 	check "irssi: a channel message shown in the channel window, no error" "$D/expChat" "$D/scrChat"
+	printf '%s\n' ':bob!tester@127.0.0.1 INVITE ann #chat' > "$D/expInv"; grep -o ':bob[^ ]* INVITE ann #chat' "$D/annOut" | tr -d '\r' > "$D/inv"
+	check "irssi /invite ann: ann receives the INVITE" "$D/expInv" "$D/inv"
+	printf '%s\n' 'Inviting ann to #chat' 'ann invites you to #side' > "$D/expInvScr"
+	grep -oE "Inviting ann to #chat|ann invites you to #side|$errs" "$D/screenInvite" > "$D/invScr"
+	check "irssi: 341 shown (Inviting ann), ann's invitation shown, no error" "$D/expInvScr" "$D/invScr"
 	printf '%s\n' 'bob changed the topic of #chat to: hello' > "$D/expTopic"; grep -oE "bob changed the topic of #chat to: hello|$errs" "$D/screenChat" > "$D/scrTopic"
 	check "irssi /topic: set, shown in the channel window, no error" "$D/expTopic" "$D/scrTopic"
 	printf '%s\n' '-!- @bob ann' > "$D/expNames"; grep -oE -- '-!- @bob ann' "$D/screenChat" > "$D/scrNames"

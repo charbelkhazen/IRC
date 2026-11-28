@@ -486,3 +486,30 @@ void Server::handleTopic(Client &c, const Message &msg)
 			+ it->second.topic, -1);
 	}
 }
+
+// INVITE nick #chan: a member invites a registered user who is not in the channel:
+// 341 to the inviter, INVITE to the target only (the invite list and +i: step 30b)
+void Server::handleInvite(Client &c, const Message &msg)
+{
+	if (msg.params.size() < 2)
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "INVITE :Not enough parameters"));
+		return;
+	}
+	Client *to = findNick(msg.params[0]);
+	std::map<std::string, Channel>::iterator it = _channels.find(lowercase(msg.params[1]));
+	if (!to)
+		appendToOutbuf(c, serverMsg(c, "401", msg.params[0] + " :No such nick/channel"));
+	else if (it == _channels.end())
+		appendToOutbuf(c, serverMsg(c, "403", msg.params[1] + " :No such channel"));
+	else if (!it->second.members.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "442", it->second.name + " :You're not on that channel"));
+	else if (it->second.members.count(to->fd))
+		appendToOutbuf(c, serverMsg(c, "443", to->nickname + " " + it->second.name
+			+ " :is already on channel"));
+	else
+	{
+		appendToOutbuf(c, serverMsg(c, "341", to->nickname + " " + it->second.name));
+		appendToOutbuf(*to, ":" + userPrefix(c) + " INVITE " + to->nickname + " " + it->second.name);
+	}
+}
