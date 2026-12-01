@@ -42,7 +42,7 @@ Server::Server(const char *port, const std::string &password)
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_flags = AI_PASSIVE;          // NULL host -> bind all interfaces
 	int status = getaddrinfo(NULL, port, &hints, &res);
-	if (status != 0) throw std::runtime_error(gai_strerror(status));
+	if (status != 0) throw std::runtime_error("Error: cannot resolve the listening address");   // gai_strerror is not allowed
 
 	int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
 	int yes = 1;
