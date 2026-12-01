@@ -86,14 +86,9 @@ Server::~Server()
 	close(_listenfd);
 }
 
-// errors after which the same call can simply be retried on the next poll
-static bool isRetryable(int err)
-{
-	return (err == EAGAIN || err == EWOULDBLOCK || err == EINTR);
-}
-
 // one send of whatever fits; the rest stays queued for the next POLLOUT
-// returns false if the connection is broken
+// returns false if the connection is broken; called only on POLLOUT, so a failed
+// send is a real error (errno is not consulted, as the evaluation requires)
 static bool flushOutbuf(Client &client, int fd)
 {
 	ssize_t n = send(fd, client.outbuf.c_str(), client.outbuf.size(),
@@ -103,8 +98,6 @@ static bool flushOutbuf(Client &client, int fd)
 		client.outbuf.erase(0, n);
 		return (true);
 	}
-	if (n == -1 && isRetryable(errno))
-		return (true); // no room / interrupted: retry on next POLLOUT
 	std::cerr << "Error: send failed" << std::endl;
 	return (false); // EPIPE, ECONNRESET...
 }
@@ -239,9 +232,7 @@ void Server::buildPollSet(std::vector<struct pollfd> &pfds) const
 void Server::handleRead(int fd, Client &c)
 {
 	char buf[BUFF_SIZE];
-	ssize_t n = recv(fd, buf, BUFF_SIZE, 0);
-	if (n < 0 && isRetryable(errno))
-		return;                                      // spurious wakeup: nothing to read
+	ssize_t n = recv(fd, buf, BUFF_SIZE, 0);         // only on POLLIN: -1 is a real error (no errno check)
 	if (n == 0 && c.closing)
 		return;                                      // peer done sending: the ERROR still goes out
 	if (n <= 0)

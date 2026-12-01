@@ -93,6 +93,7 @@ Done when: irssi connects with the password and shows no errors; `nc -C` registr
 
 ## Phase 6: hardening
 - [x] 31. Test 29, the evaluation sheet's "Networking specials" under valgrind (no code change): partial command with others still served; Ctrl-Z + flood (2000 lines), the server does not hang, every line delivered after the resume; a client killed (-9) mid-command, QUIT to the others, half line dropped; a new client registers after; 0 errors, no leak. No outbuf cap (the sheet wants every stored line delivered after the resume). Long/empty lines, commands before registration, duplicate nicks were already covered (tests 5, 9, 14, 16)
+- [x] 31b. Evaluation sheet, Basic checks: "after accept/recv/send, errno should not be used to trigger specific action". `isRetryable(errno)` removed after `recv` (handleRead) and `send` (flushOutbuf): they run only on POLLIN/POLLOUT, so -1 is a real error → `drop()`. The `EINTR` check after `poll()` stays (clean Ctrl-C; poll is not one of the listed calls)
 - [ ] 32. Out of fds (`accept` → EMFILE/ENFILE): today the queued connection keeps the listener ready → poll spins at 100% CPU. Fix: `acceptPaused = true` → listener left out of pfds; `disconnectClient` resets it. (Spare-fd trick needs `open()`, not allowed.) Test: `ulimit -n 6` + 3 clients, server CPU time stays flat
 - [ ] 32b. A closing client whose peer never reads keeps its outbuf (and the client) forever: limit how long a closing client may stay
 - [ ] 33. Full irssi flow covering every feature in the subject, plus a second client (nc) in the same channel
