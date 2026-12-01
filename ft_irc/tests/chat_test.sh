@@ -808,6 +808,54 @@ check "JOIN +k: the old key refused after a change; keys pair with channels in o
 exec 7>&- 8>&- 9>&- 10>&- 11>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" "$PID_F" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 29 (step 31): the evaluation sheet's "Networking specials", under valgrind ----------
+wait_for() { local i; for i in $(seq 1 "$1"); do "${@:2}" && return 0; sleep 0.1; done; return 1; }   # wait_for <tenths> <cmd...>
+valgrind --leak-check=full --log-file="$D/vg.log" $BIN "$PORT" pw > "$D/server.log" 2>&1 &
+SRV=$!; PIDS+=("$SRV"); wait_long grep -q '^Listening' "$D/server.log"
+connect A 7; connect B 8; connect C 9; connect D 10
+reg 7 ann; reg 8 bob; reg 9 cat; reg 10 dee
+say 7 $'JOIN #c\n'; say 8 $'JOIN #c\n'; say 9 $'JOIN #c\n'    # dee stays outside #c
+
+# 1. partial command (nc): ann's line in 3 pieces, bob's complete line lands in between
+say 7 'PRIV'; say 8 $'PRIVMSG #c :from bob\n'; say 7 'MSG #c :he'; say 7 $'llo\n'
+
+# 2. Ctrl-Z: cat suspended, ann floods #c; dee is still answered; after the resume cat gets everything
+N=2000
+kill -STOP "$PID_C"
+seq -f "PRIVMSG #c :flood %g" 1 "$N" >&7
+say 10 $'PING alive\n'
+{ welcome dee dee; lines ':ircserv PONG ircserv :alive'; } > "$D/expD"
+wait_for 100 cmp -s "$D/expD" "$D/outD"
+check "flood with a suspended client: the server does not hang, others answered" "$D/expD" "$D/outD"
+kill -CONT "$PID_C"
+flooded() { [ "$(grep -c ' PRIVMSG #c :flood ' "$D/outC")" -ge "$N" ]; }
+wait_for 300 flooded
+{ welcome cat cat; joined cat '#c' '@ann bob cat'
+  lines ':bob!bob@127.0.0.1 PRIVMSG #c :from bob' ':ann!ann@127.0.0.1 PRIVMSG #c :hello'
+  seq -f ":ann!ann@127.0.0.1 PRIVMSG #c :flood %g" 1 "$N" | sed 's/$/\r/'; } > "$D/expC"
+check "partial command rebuilt; resumed client gets every flood line, in order" "$D/expC" "$D/outC"
+
+# 3. bob killed (SIGKILL) with half a command sent: the others see a QUIT, never the half line
+say 8 'PRIVMSG #c :half a comm'
+n=$(socks); disown "$PID_B"; kill -9 "$PID_B"; wait_for 100 socks_is $((n - 1))
+say 7 $'PRIVMSG #c :still here\n'
+lines ':bob!bob@127.0.0.1 QUIT :Connection closed' ':ann!ann@127.0.0.1 PRIVMSG #c :still here' > "$D/expK"
+tail -n 2 "$D/outC" > "$D/k"
+check "client killed mid-command: QUIT to the others, half line dropped, channel still works" "$D/expK" "$D/k"
+
+# 4. a new client after the kill
+connect E 11; reg 11 eve
+welcome eve eve > "$D/expE"
+check "after the kill, a new client registers normally" "$D/expE" "$D/outE"
+
+kill -INT "$SRV"; wait "$SRV" 2>/dev/null
+printf 'ERROR SUMMARY: 0 errors\ndefinitely lost: 0\n' > "$D/expVg"
+{ grep -o 'ERROR SUMMARY: [0-9]* errors' "$D/vg.log"
+  grep -q 'definitely lost' "$D/vg.log" && grep -o 'definitely lost: [0-9,]*' "$D/vg.log" | head -1 || echo 'definitely lost: 0'; } > "$D/vg"
+check "networking specials under valgrind: no invalid access, no leak" "$D/expVg" "$D/vg"
+exec 7>&- 8>&- 9>&- 10>&- 11>&-
+kill "$PID_A" "$PID_C" "$PID_D" "$PID_E" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
