@@ -705,6 +705,50 @@ check "KICK: the other members are told; messages no longer reach the kicked one
 exec 7>&- 8>&- 9>&- 10>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 27 (steps 29-30): channel MODE ----------
+start_server
+connect A 7; connect B 8; connect C 9
+reg 7 bob; reg 8 ann; reg 9 cat
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'      # bob is the operator
+say 8 $'MODE #chat +t\n'                          # 482: ann is not an operator
+say 7 $'MODE #chat +it\n'                         # every member told, the setter too
+say 7 $'MODE #chat +i\n'                          # no change: nothing sent
+say 7 $'MODE #chat +k secret\n'; say 7 $'MODE #chat +l 5\n'
+say 7 $'MODE #chat\n'                             # 324 with the key (member)
+say 9 $'MODE #chat\n'                             # 324 without the key (not a member)
+say 7 $'MODE #chat +l abc\n'; say 7 $'MODE #chat +l 0\n'   # 696, 696: nothing changed
+say 7 $'MODE #chat +k\n'; say 7 $'MODE #chat +o\n'          # 461, 461
+say 7 $'MODE #chat +o ANN\n'                      # ann becomes an operator (stored nick)
+say 8 $'NAMES #chat\n'                            # @ann
+say 7 $'MODE #chat +o nobody\n'; say 7 $'MODE #chat +o cat\n'   # 401, 441
+say 8 $'MODE #chat -o+x bob\n'                    # 472 for x, then -o bob applied
+say 7 $'TOPIC #chat :x\n'                         # +t and bob no longer an operator: 482
+say 8 $'TOPIC #chat :ok\n'                        # ann (operator) may
+say 7 $'MODE #chat b\n'                           # 368: empty ban list, anyone
+say 8 $'MODE #chat -itkl\n'                       # all cleared
+say 8 $'MODE #chat +ik-i key2\n'                  # signs regrouped, parameters in order
+say 8 $'MODE #chat\n'
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 MODE #chat +it' \
+	':bob!bob@127.0.0.1 MODE #chat +k secret' ':bob!bob@127.0.0.1 MODE #chat +l 5' ':ircserv 324 bob #chat +itkl secret 5' \
+	':ircserv 696 bob #chat l abc :Invalid limit' ':ircserv 696 bob #chat l 0 :Invalid limit' \
+	':ircserv 461 bob MODE :Not enough parameters' ':ircserv 461 bob MODE :Not enough parameters' \
+	':bob!bob@127.0.0.1 MODE #chat +o ann' ':ircserv 401 bob nobody :No such nick/channel' \
+	":ircserv 441 bob cat #chat :They aren't on that channel" ':ann!ann@127.0.0.1 MODE #chat -o bob' \
+	":ircserv 482 bob #chat :You're not channel operator" ':ann!ann@127.0.0.1 TOPIC #chat :ok' \
+	':ircserv 368 bob #chat :End of channel ban list' ':ann!ann@127.0.0.1 MODE #chat -itkl' \
+	':ann!ann@127.0.0.1 MODE #chat +ik-i key2'; } > "$D/expA"
+check "MODE #chan: changes echoed once, only real ones; 324 with key; 696, 461, 401, 441; +t blocks TOPIC; 368" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ":ircserv 482 ann #chat :You're not channel operator" \
+	':bob!bob@127.0.0.1 MODE #chat +it' ':bob!bob@127.0.0.1 MODE #chat +k secret' ':bob!bob@127.0.0.1 MODE #chat +l 5' \
+	':bob!bob@127.0.0.1 MODE #chat +o ann' ':ircserv 353 ann = #chat :@bob @ann' ':ircserv 366 ann #chat :End of /NAMES list' \
+	':ircserv 472 ann x :is unknown mode char to me' ':ann!ann@127.0.0.1 MODE #chat -o bob' ':ann!ann@127.0.0.1 TOPIC #chat :ok' \
+	':ann!ann@127.0.0.1 MODE #chat -itkl' ':ann!ann@127.0.0.1 MODE #chat +ik-i key2' ':ircserv 324 ann #chat +k key2'; } > "$D/expB"
+check "MODE #chan: 482 for a non-operator; +o gives @, -o takes it; 472 for unknown letters" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 324 cat #chat +itkl 5'; } > "$D/expC"
+check "MODE #chan: a non-member sees the modes without the key" "$D/expC" "$D/outC"
+exec 7>&- 8>&- 9>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -746,6 +790,8 @@ run_irssi()
 		tmux -L "$TMUX_SOCK" send-keys "/kick ann bye" Enter
 		wait_long grep -q 'KICK #chat ann :bye' "$D/outA"   # irssi spaces commands ~2.2 s apart
 		say 7 $'JOIN #chat\n'; sleep 0.3               # back: the peer QUIT check below needs her
+		tmux -L "$TMUX_SOCK" send-keys "/mode #chat +tko secret ann" Enter
+		wait_long grep -q 'MODE #chat +tko secret ann' "$D/outA"; sleep 0.3
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenChat"
 		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
@@ -767,13 +813,13 @@ run_irssi()
 	fi
 	tmux -L "$TMUX_SOCK" kill-server 2>/dev/null
 	kill "$SRV" 2>/dev/null; wait 2>/dev/null
-	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #|INVITE |KICK #)' > "$D/lines"
+	sed -n 's/^LINE \[[0-9]*\] "\(.*\)"$/\1/p' "$D/server.log" | grep -E '^(CAP|PASS|NICK|USER|QUIT|JOIN #|PART #|NAMES #|TOPIC #|INVITE |KICK #|MODE #chat \+)' > "$D/lines"
 }
 if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'KICK #chat ann :bye' 'JOIN #chat' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'KICK #chat ann :bye' 'JOIN #chat' 'MODE #chat +tko secret ann' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -792,6 +838,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf '%s\n' 'Inviting ann to #chat' 'ann invites you to #side' > "$D/expInvScr"
 	grep -oE "Inviting ann to #chat|ann invites you to #side|$errs" "$D/screenInvite" > "$D/invScr"
 	check "irssi: 341 shown (Inviting ann), ann's invitation shown, no error" "$D/expInvScr" "$D/invScr"
+	printf '%s\n' 'mode/#chat [+tko secret ann] by bob' > "$D/expMode"; grep -oE "mode/#chat \[\+tko secret ann\] by bob|$errs" "$D/screenChat" > "$D/scrMode"
+	check "irssi /mode #chat +tko secret ann: applied, shown, no error" "$D/expMode" "$D/scrMode"
 	printf '%s\n' 'ann was kicked from #chat by bob [bye]' > "$D/expKick"; grep -oE "ann was kicked from #chat by bob \[bye\]|$errs" "$D/screenChat" > "$D/scrKick"
 	check "irssi /kick ann bye: shown in the channel window, no error" "$D/expKick" "$D/scrKick"
 	printf '%s\n' 'bob changed the topic of #chat to: hello' > "$D/expTopic"; grep -oE "bob changed the topic of #chat to: hello|$errs" "$D/screenChat" > "$D/scrTopic"

@@ -27,6 +27,7 @@ public:
 
 private:
 	typedef void (Server::*Handler)(Client &c, const Message &msg);
+	struct ModeWalk;                // state of one MODE #chan walk (Commands.cpp)
 
 	int _listenfd;
 	std::string _password;          // checked by PASS
@@ -69,6 +70,11 @@ private:
 	void relayMessage(Client &c, const Message &msg, bool notice);
 	void relayTo(Client &c, const std::string &target, const Message &msg, bool notice);
 	void channelMode(Client &c, const Message &msg);
+	void applyChannelModes(Client &c, Channel &ch, const Message &msg);
+	static void modeFlag(ModeWalk &w, bool &flag, char letter);
+	static void modeKey(Client &c, ModeWalk &w);
+	static void modeLimit(Client &c, ModeWalk &w);
+	void modeOp(Client &c, ModeWalk &w);
 	void joinChannel(Client &c, const std::string &name);
 	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);
 	void quitChannels(Client &c, const std::string &reason);

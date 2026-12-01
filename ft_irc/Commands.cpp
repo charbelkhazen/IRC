@@ -2,6 +2,7 @@
 #include "Message.hpp"
 
 #include <cctype>
+#include <sstream>
 
 // one handler per command, registered in _handlers by the constructor
 
@@ -255,14 +256,204 @@ void Server::applyUserModes(Client &c, const std::string &modes)
 		appendToOutbuf(c, serverMsg(c, "501", ":Unknown MODE flag"));
 }
 
-// MODE #chan: query only for now (324, no channel modes yet; changes come in Phase 5)
+static std::string toString(size_t n)
+{
+	std::ostringstream out;
+	out << n;
+	return (out.str());
+}
+
+// "+itkl secret 10": the flags set, then the key (members only) and the limit
+static std::string modeString(const Channel &ch, bool showKey)
+{
+	std::string flags = "+";
+	std::string params;
+	if (ch.inviteOnly)
+		flags += 'i';
+	if (ch.topicOps)
+		flags += 't';
+	if (!ch.key.empty())
+	{
+		flags += 'k';
+		if (showKey)
+			params += " " + ch.key;
+	}
+	if (ch.limit)
+	{
+		flags += 'l';
+		params += " " + toString(ch.limit);
+	}
+	return (flags + params);
+}
+
+// +l value: digits only, 1 to 999999999
+static bool parseLimit(const std::string &s, size_t &n)
+{
+	if (s.empty() || s.size() > 9 || s.find_first_not_of("0123456789") != std::string::npos)
+		return (false);
+	n = 0;
+	for (std::string::size_type i = 0; i < s.size(); i++)
+		n = n * 10 + (s[i] - '0');
+	return (n > 0);
+}
+
+// one MODE #chan walk: the current sign, the next unused parameter, and the changes
+// actually made, gathered into one line ("+it-o" + " ann")
+struct Server::ModeWalk
+{
+	ModeWalk(Channel &c, const Message &m) : ch(c), msg(m), next(2), sign('+') {}
+	Channel &ch;
+	const Message &msg;
+	size_t next;            // index of the next unused parameter
+	char sign;              // '+' or '-', the last one seen
+	std::string modes;      // e.g. "+it-o"
+	std::string params;     // e.g. " ann"
+
+	bool takeParam(std::string &p)          // false: none left (or empty)
+	{
+		if (next >= msg.params.size() || msg.params[next].empty())
+			return (false);
+		p = msg.params[next++];
+		return (true);
+	}
+	void record(char letter, const std::string &param)   // the sign only when it switches
+	{
+		std::string::size_type last = modes.find_last_of("+-");
+		if (last == std::string::npos || modes[last] != sign)
+			modes += sign;
+		modes += letter;
+		if (!param.empty())
+			params += " " + param;
+	}
+};
+
+// MODE #chan: 324 (anyone; the key for members only); MODE #chan b: 368, empty ban list
+// (irssi asks); changes: operators only, applied letter by letter
 void Server::channelMode(Client &c, const Message &msg)
 {
 	std::map<std::string, Channel>::iterator it = _channels.find(lowercase(msg.params[0]));
 	if (it == _channels.end())
 		appendToOutbuf(c, serverMsg(c, "403", msg.params[0] + " :No such channel"));
 	else if (msg.params.size() < 2)
-		appendToOutbuf(c, serverMsg(c, "324", it->second.name + " +"));
+		appendToOutbuf(c, serverMsg(c, "324", it->second.name + " "
+			+ modeString(it->second, it->second.members.count(c.fd))));
+	else if (msg.params[1] == "b" || msg.params[1] == "+b")
+		appendToOutbuf(c, serverMsg(c, "368", it->second.name + " :End of channel ban list"));
+	else if (!it->second.ops.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "482", it->second.name + " :You're not channel operator"));
+	else
+		applyChannelModes(c, it->second, msg);
+}
+
+// walks "+it-k+l 10": '+'/'-' set the sign, k/l/o take the next parameter; the changes
+// actually made go to every member, the setter too, as one MODE line
+void Server::applyChannelModes(Client &c, Channel &ch, const Message &msg)
+{
+	ModeWalk w(ch, msg);
+	const std::string &letters = msg.params[1];
+	for (std::string::size_type i = 0; i < letters.size(); i++)
+	{
+		char m = letters[i];
+		if (m == '+' || m == '-')
+			w.sign = m;
+		else if (m == 'i')
+			modeFlag(w, ch.inviteOnly, 'i');
+		else if (m == 't')
+			modeFlag(w, ch.topicOps, 't');
+		else if (m == 'k')
+			modeKey(c, w);
+		else if (m == 'l')
+			modeLimit(c, w);
+		else if (m == 'o')
+			modeOp(c, w);
+		else
+			appendToOutbuf(c, serverMsg(c, "472", std::string(1, m) + " :is unknown mode char to me"));
+	}
+	if (!w.modes.empty())
+		sendToChannel(ch, ":" + userPrefix(c) + " MODE " + ch.name + " " + w.modes + w.params, -1);
+}
+
+// i, t: recorded only when the flag really changes
+void Server::modeFlag(ModeWalk &w, bool &flag, char letter)
+{
+	bool on = (w.sign == '+');
+	if (flag != on)
+	{
+		flag = on;
+		w.record(letter, "");
+	}
+}
+
+// +k key (461 without one); -k clears it, no parameter
+void Server::modeKey(Client &c, ModeWalk &w)
+{
+	std::string key;
+	if (w.sign == '-')
+	{
+		if (!w.ch.key.empty())
+		{
+			w.ch.key.clear();
+			w.record('k', "");
+		}
+	}
+	else if (!w.takeParam(key))
+		appendToOutbuf(c, serverMsg(c, "461", "MODE :Not enough parameters"));
+	else if (key != w.ch.key)
+	{
+		w.ch.key = key;
+		w.record('k', key);
+	}
+}
+
+// +l n (461 without one, 696 if not a number > 0); -l clears it, no parameter
+void Server::modeLimit(Client &c, ModeWalk &w)
+{
+	std::string arg;
+	size_t n;
+	if (w.sign == '-')
+	{
+		if (w.ch.limit)
+		{
+			w.ch.limit = 0;
+			w.record('l', "");
+		}
+	}
+	else if (!w.takeParam(arg))
+		appendToOutbuf(c, serverMsg(c, "461", "MODE :Not enough parameters"));
+	else if (!parseLimit(arg, n))
+		appendToOutbuf(c, serverMsg(c, "696", w.ch.name + " l " + arg + " :Invalid limit"));
+	else if (n != w.ch.limit)
+	{
+		w.ch.limit = n;
+		w.record('l', toString(n));
+	}
+}
+
+// +o / -o nick: 461 without one, 401 unknown, 441 not in the channel
+void Server::modeOp(Client &c, ModeWalk &w)
+{
+	std::string nick;
+	if (!w.takeParam(nick))
+	{
+		appendToOutbuf(c, serverMsg(c, "461", "MODE :Not enough parameters"));
+		return;
+	}
+	Client *t = findNick(nick);
+	if (!t)
+		appendToOutbuf(c, serverMsg(c, "401", nick + " :No such nick/channel"));
+	else if (!w.ch.members.count(t->fd))
+		appendToOutbuf(c, serverMsg(c, "441", t->nickname + " " + w.ch.name
+			+ " :They aren't on that channel"));
+	else if (w.sign == '+' && !w.ch.ops.count(t->fd))
+	{
+		w.ch.ops.insert(t->fd);
+		w.record('o', t->nickname);
+	}
+	else if (w.sign == '-' && w.ch.ops.count(t->fd))
+	{
+		w.ch.ops.erase(t->fd);
+		w.record('o', t->nickname);
+	}
 }
 
 // MODE <nick> [modes]: own user modes (query -> 221, change -> applyUserModes);
@@ -479,6 +670,8 @@ void Server::handleTopic(Client &c, const Message &msg)
 		appendToOutbuf(c, serverMsg(c, "332", it->second.name + " :" + it->second.topic));
 	else if (!it->second.members.count(c.fd))
 		appendToOutbuf(c, serverMsg(c, "442", it->second.name + " :You're not on that channel"));
+	else if (it->second.topicOps && !it->second.ops.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "482", it->second.name + " :You're not channel operator"));
 	else
 	{
 		it->second.topic = msg.params[1];
