@@ -16,6 +16,7 @@ struct Channel
 	bool topicOps;          // +t: only operators may set the topic
 	std::string key;        // +k, empty: none
 	size_t limit;           // +l, 0: none
+	std::set<int> invited;  // fds invited by INVITE; a JOIN uses the invite up
 };
 
 #endif

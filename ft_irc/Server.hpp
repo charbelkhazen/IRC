@@ -75,7 +75,7 @@ private:
 	static void modeKey(Client &c, ModeWalk &w);
 	static void modeLimit(Client &c, ModeWalk &w);
 	void modeOp(Client &c, ModeWalk &w);
-	void joinChannel(Client &c, const std::string &name);
+	void joinChannel(Client &c, const std::string &name, const std::string &key);
 	void sendToChannel(const Channel &ch, const std::string &line, int exceptFd);
 	void quitChannels(Client &c, const std::string &reason);
 	static void applyUserModes(Client &c, const std::string &modes);

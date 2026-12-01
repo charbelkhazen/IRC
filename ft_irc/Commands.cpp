@@ -219,6 +219,7 @@ void Server::quitChannels(Client &c, const std::string &reason)
 	{
 		ch->second.members.erase(c.fd);
 		ch->second.ops.erase(c.fd);
+		ch->second.invited.erase(c.fd);               // a new client reusing the fd inherits nothing
 		if (ch->second.members.empty())
 			_channels.erase(ch++);                    // erase(it++): it stays valid
 		else
@@ -484,17 +485,40 @@ void Server::sendToChannel(const Channel &ch, const std::string &line, int excep
 
 // joins one channel (created on first join, its creator becomes operator): JOIN to every
 // member including the joiner, then the topic if any and the member list (NAMES)
-void Server::joinChannel(Client &c, const std::string &name)
+// the numeric refusing c ("473 #c :..."), or "" when c may join; order: +i, +k, +l
+// (an invite only gets past +i)
+static std::string joinRefusal(const Channel &ch, const Client &c, const std::string &key)
+{
+	if (ch.inviteOnly && !ch.invited.count(c.fd))
+		return ("473 " + ch.name + " :Cannot join channel (+i)");
+	if (!ch.key.empty() && key != ch.key)
+		return ("475 " + ch.name + " :Cannot join channel (+k)");
+	if (ch.limit && ch.members.size() >= ch.limit)
+		return ("471 " + ch.name + " :Cannot join channel (+l)");
+	return ("");
+}
+
+void Server::joinChannel(Client &c, const std::string &name, const std::string &key)
 {
 	Channel &ch = _channels[lowercase(name)];
 	if (ch.members.count(c.fd))
 		return;                                       // already in
 	if (ch.members.empty())
-	{
+	{                                                 // new channel: no modes, no checks
 		ch.name = name;
 		ch.ops.insert(c.fd);
 	}
+	else
+	{
+		std::string why = joinRefusal(ch, c, key);
+		if (!why.empty())
+		{
+			appendToOutbuf(c, serverMsg(c, why.substr(0, 3), why.substr(4)));
+			return;
+		}
+	}
 	ch.members.insert(c.fd);
+	ch.invited.erase(c.fd);                           // the invite is used up
 	sendToChannel(ch, ":" + userPrefix(c) + " JOIN " + ch.name, -1);
 	if (!ch.topic.empty())
 		appendToOutbuf(c, serverMsg(c, "332", ch.name + " :" + ch.topic));
@@ -533,7 +557,7 @@ void Server::handleNames(Client &c, const Message &msg)
 		sendNames(c, names[i]);
 }
 
-// JOIN #a,#b [keys]: keys are ignored until channel keys exist (Phase 5)
+// JOIN #a,#b [k1,k2]: each channel gets the key at its position
 void Server::handleJoin(Client &c, const Message &msg)
 {
 	if (msg.params.empty() || msg.params[0].empty())
@@ -542,11 +566,14 @@ void Server::handleJoin(Client &c, const Message &msg)
 		return;
 	}
 	std::vector<std::string> names = splitList(msg.params[0]);
+	std::vector<std::string> keys;                    // "JOIN #a,#b k1,k2": k1 → #a, k2 → #b
+	if (msg.params.size() > 1)
+		keys = splitList(msg.params[1]);
 	for (size_t i = 0; i < names.size(); i++)
 		if (!isValidChannel(names[i]))                 // empty entries too
 			appendToOutbuf(c, serverMsg(c, "476", names[i] + " :Bad Channel Mask"));
 		else
-			joinChannel(c, names[i]);
+			joinChannel(c, names[i], i < keys.size() ? keys[i] : "");
 }
 
 // PART #a,#b [:reason]: PART to every member including the parter, then it leaves;
@@ -680,8 +707,9 @@ void Server::handleTopic(Client &c, const Message &msg)
 	}
 }
 
-// INVITE nick #chan: a member invites a registered user who is not in the channel:
-// 341 to the inviter, INVITE to the target only (the invite list and +i: step 30b)
+// INVITE nick #chan: a member invites a registered user who is not in the channel
+// (+i: operators only); the target goes on the invite list; 341 to the inviter,
+// INVITE to the target only
 void Server::handleInvite(Client &c, const Message &msg)
 {
 	if (msg.params.size() < 2)
@@ -697,11 +725,14 @@ void Server::handleInvite(Client &c, const Message &msg)
 		appendToOutbuf(c, serverMsg(c, "403", msg.params[1] + " :No such channel"));
 	else if (!it->second.members.count(c.fd))
 		appendToOutbuf(c, serverMsg(c, "442", it->second.name + " :You're not on that channel"));
+	else if (it->second.inviteOnly && !it->second.ops.count(c.fd))
+		appendToOutbuf(c, serverMsg(c, "482", it->second.name + " :You're not channel operator"));
 	else if (it->second.members.count(to->fd))
 		appendToOutbuf(c, serverMsg(c, "443", to->nickname + " " + it->second.name
 			+ " :is already on channel"));
 	else
 	{
+		it->second.invited.insert(to->fd);
 		appendToOutbuf(c, serverMsg(c, "341", to->nickname + " " + it->second.name));
 		appendToOutbuf(*to, ":" + userPrefix(c) + " INVITE " + to->nickname + " " + it->second.name);
 	}

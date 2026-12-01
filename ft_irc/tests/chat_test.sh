@@ -749,6 +749,65 @@ check "MODE #chan: a non-member sees the modes without the key" "$D/expC" "$D/ou
 exec 7>&- 8>&- 9>&-
 kill "$SRV" "$PID_A" "$PID_B" "$PID_C" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
 
+# ---------- test 28 (step 30b): JOIN obeys +i, +k, +l; the invite list ----------
+start_server
+connect A 7; connect B 8; connect C 9; connect D 10; connect E 11
+reg 7 bob; reg 8 ann; reg 9 cat; reg 10 dee; reg 11 eve
+say 7 $'JOIN #chat\n'; say 8 $'JOIN #chat\n'      # bob is the operator
+say 7 $'MODE #chat +k secret\n'
+say 9 $'JOIN #chat\n'; say 9 $'JOIN #chat wrong\n'   # 475, 475
+say 9 $'JOIN #chat secret\n'                      # in
+say 7 $'MODE #chat +k new2\n'                     # members already inside stay
+say 10 $'JOIN #chat secret\n'                     # 475: the old key
+say 10 $'JOIN #other,#chat none,new2\n'           # keys pair by position: new2 goes to #chat
+say 7 $'MODE #chat +i\n'
+say 11 $'JOIN #chat new2\n'                       # 473: not invited
+say 8 $'INVITE eve #chat\n'                       # 482: +i, ann is not an operator
+say 7 $'INVITE eve #chat\n'
+say 11 $'JOIN #chat new2\n'                       # in (the key is still needed)
+say 11 $'PART #chat\n'; say 11 $'JOIN #chat new2\n'   # 473: the invite was used up
+say 7 $'INVITE eve #chat\n'                       # invited again, then she leaves
+{ welcome eve eve; lines ':ircserv 473 eve #chat :Cannot join channel (+i)' ':bob!bob@127.0.0.1 INVITE eve #chat'
+  joined eve '#chat' '@bob ann cat dee eve'; lines ':eve!eve@127.0.0.1 PART #chat' \
+	':ircserv 473 eve #chat :Cannot join channel (+i)' ':bob!bob@127.0.0.1 INVITE eve #chat'; } > "$D/expE"
+check "JOIN +i: 473 until invited, the invite used up by the JOIN" "$D/expE" "$D/outE"
+n=$(socks); exec 11>&-; kill "$PID_E"; wait_until socks_is $((n - 1))
+connect F 11; reg 11 fox                           # gets eve's fd back
+say 11 $'JOIN #chat new2\n'                       # 473: eve's invite not inherited
+say 7 $'MODE #chat -i\n'; say 7 $'MODE #chat +l 2\n'   # 4 members inside: nobody removed
+say 11 $'JOIN #chat new2\n'                       # 471
+say 9 $'PART #chat\n'; say 10 $'PART #chat\n'     # 2 left: still full
+say 11 $'JOIN #chat new2\n'                       # 471
+say 8 $'PART #chat\n'                             # 1 left
+say 11 $'JOIN #chat new2\n'                       # in
+{ welcome fox fox; lines ':ircserv 473 fox #chat :Cannot join channel (+i)' ':ircserv 471 fox #chat :Cannot join channel (+l)' \
+	':ircserv 471 fox #chat :Cannot join channel (+l)'; joined fox '#chat' '@bob fox'; } > "$D/expF"
+check "JOIN: no inherited invite; +l: 471 while members >= limit, then in" "$D/expF" "$D/outF"
+{ welcome bob bob; joined bob '#chat' '@bob'; lines ':ann!ann@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 MODE #chat +k secret' \
+	':cat!cat@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 MODE #chat +k new2' ':dee!dee@127.0.0.1 JOIN #chat' \
+	':bob!bob@127.0.0.1 MODE #chat +i' ':ircserv 341 bob eve #chat' ':eve!eve@127.0.0.1 JOIN #chat' ':eve!eve@127.0.0.1 PART #chat' \
+	':ircserv 341 bob eve #chat' ':bob!bob@127.0.0.1 MODE #chat -i' ':bob!bob@127.0.0.1 MODE #chat +l 2' \
+	':cat!cat@127.0.0.1 PART #chat' ':dee!dee@127.0.0.1 PART #chat' ':ann!ann@127.0.0.1 PART #chat' ':fox!fox@127.0.0.1 JOIN #chat'; } > "$D/expA"
+check "JOIN checks: members see only the real joins; the limit removes nobody" "$D/expA" "$D/outA"
+{ welcome ann ann; joined ann '#chat' '@bob ann'; lines ':bob!bob@127.0.0.1 MODE #chat +k secret' ':cat!cat@127.0.0.1 JOIN #chat' \
+	':bob!bob@127.0.0.1 MODE #chat +k new2' ':dee!dee@127.0.0.1 JOIN #chat' ':bob!bob@127.0.0.1 MODE #chat +i' \
+	":ircserv 482 ann #chat :You're not channel operator" ':eve!eve@127.0.0.1 JOIN #chat' ':eve!eve@127.0.0.1 PART #chat' \
+	':bob!bob@127.0.0.1 MODE #chat -i' ':bob!bob@127.0.0.1 MODE #chat +l 2' ':cat!cat@127.0.0.1 PART #chat' \
+	':dee!dee@127.0.0.1 PART #chat' ':ann!ann@127.0.0.1 PART #chat'; } > "$D/expB"
+check "INVITE on +i: 482 for a non-operator; a key change keeps members inside" "$D/expB" "$D/outB"
+{ welcome cat cat; lines ':ircserv 475 cat #chat :Cannot join channel (+k)' ':ircserv 475 cat #chat :Cannot join channel (+k)'
+  joined cat '#chat' '@bob ann cat'; lines ':bob!bob@127.0.0.1 MODE #chat +k new2' ':dee!dee@127.0.0.1 JOIN #chat' \
+	':bob!bob@127.0.0.1 MODE #chat +i' ':eve!eve@127.0.0.1 JOIN #chat' ':eve!eve@127.0.0.1 PART #chat' \
+	':bob!bob@127.0.0.1 MODE #chat -i' ':bob!bob@127.0.0.1 MODE #chat +l 2' ':cat!cat@127.0.0.1 PART #chat'; } > "$D/expC"
+check "JOIN +k: 475 without or with a wrong key, in with the right one" "$D/expC" "$D/outC"
+{ welcome dee dee; lines ':ircserv 475 dee #chat :Cannot join channel (+k)'; joined dee '#other' '@dee'
+  joined dee '#chat' '@bob ann cat dee'; lines ':bob!bob@127.0.0.1 MODE #chat +i' ':eve!eve@127.0.0.1 JOIN #chat' \
+	':eve!eve@127.0.0.1 PART #chat' ':bob!bob@127.0.0.1 MODE #chat -i' ':bob!bob@127.0.0.1 MODE #chat +l 2' \
+	':cat!cat@127.0.0.1 PART #chat' ':dee!dee@127.0.0.1 PART #chat'; } > "$D/expD"
+check "JOIN +k: the old key refused after a change; keys pair with channels in order" "$D/expD" "$D/outD"
+exec 7>&- 8>&- 9>&- 10>&- 11>&-
+kill "$SRV" "$PID_A" "$PID_B" "$PID_C" "$PID_D" "$PID_F" 2>/dev/null; wait 2>/dev/null; rm -f "$D"/in* "$D"/out*
+
 # ---------- test 11 (steps 13-14): irssi, the reference client, run headless in tmux ----------
 # irssi's "JOIN :" (sent before registration) gets 451, which irssi does not display;
 # its "MODE bob +i" after registration is accepted (step 19)
@@ -792,6 +851,15 @@ run_irssi()
 		say 7 $'JOIN #chat\n'; sleep 0.3               # back: the peer QUIT check below needs her
 		tmux -L "$TMUX_SOCK" send-keys "/mode #chat +tko secret ann" Enter
 		wait_long grep -q 'MODE #chat +tko secret ann' "$D/outA"; sleep 0.3
+		say 7 $'JOIN #locked\n'; say 7 $'MODE #locked +k pw\n'; say 7 $'JOIN #vip\n'; say 7 $'MODE #vip +i\n'
+		tmux -L "$TMUX_SOCK" send-keys "/join #locked wrong" Enter
+		wait_long grep -q 'LINE .*"JOIN #locked wrong"' "$D/server.log"
+		tmux -L "$TMUX_SOCK" send-keys "/join #vip" Enter
+		vip2() { [ "$(grep -c 'LINE .*"JOIN #vip"' "$D/server.log")" -ge 2 ]; }   # ann's, then bob's
+		wait_long vip2; sleep 0.5
+		tmux -L "$TMUX_SOCK" send-keys M-1; sleep 0.3   # refusals are shown in the status window
+		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenRefuse"
+		tmux -L "$TMUX_SOCK" send-keys M-2; sleep 0.3
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenChat"
 		tmux -L "$TMUX_SOCK" send-keys M-3; sleep 0.3   # the private message opened a query window
 		tmux -L "$TMUX_SOCK" capture-pane -p > "$D/screenQuery"
@@ -819,7 +887,8 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	run_irssi pw '^LINE .*"USER ' bye '#chat'
 	# without a CAP reply irssi waits forever and never sends CAP END/PASS/NICK/USER
 	printf '%s\n' 'CAP LS 302' 'CAP END' 'PASS pw' 'NICK bob' 'USER tester tester 127.0.0.1 :Tester' 'JOIN #chat' \
-		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'KICK #chat ann :bye' 'JOIN #chat' 'MODE #chat +tko secret ann' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
+		'PASS pw' 'NICK ann' 'USER ann 0 * :ann' 'INVITE ann #chat' 'JOIN #side' 'INVITE bob #side' 'JOIN #chat' 'NAMES #chat' 'TOPIC #chat :hello' 'KICK #chat ann :bye' 'JOIN #chat' 'MODE #chat +tko secret ann' \
+		'JOIN #locked' 'JOIN #vip' 'JOIN #locked wrong' 'JOIN #vip' 'QUIT :bye' 'PART #chat' 'QUIT :bye' > "$D/expS"   # ann: the nc user
 	check "irssi: empty CAP LS accepted, negotiation ended, PASS + registration sent, /quit" "$D/expS" "$D/lines"
 	printf 'sockets: 1\n' > "$D/expQ"
 	check "irssi /quit: the server closes the connection" "$D/expQ" "$D/quitSock"
@@ -838,6 +907,9 @@ if command -v irssi > /dev/null && command -v tmux > /dev/null; then
 	printf '%s\n' 'Inviting ann to #chat' 'ann invites you to #side' > "$D/expInvScr"
 	grep -oE "Inviting ann to #chat|ann invites you to #side|$errs" "$D/screenInvite" > "$D/invScr"
 	check "irssi: 341 shown (Inviting ann), ann's invitation shown, no error" "$D/expInvScr" "$D/invScr"
+	printf '%s\n' 'Cannot join to channel #locked (Bad channel key)' 'Cannot join to channel #vip (You must be invited)' > "$D/expRefuse"
+	grep -oE "Cannot join to channel #[a-z]+ \([^)]*\)|$errs" "$D/screenRefuse" > "$D/scrRefuse"
+	check "irssi /join on +k (wrong key) and +i (not invited): refusals shown, no other error" "$D/expRefuse" "$D/scrRefuse"
 	printf '%s\n' 'mode/#chat [+tko secret ann] by bob' > "$D/expMode"; grep -oE "mode/#chat \[\+tko secret ann\] by bob|$errs" "$D/screenChat" > "$D/scrMode"
 	check "irssi /mode #chat +tko secret ann: applied, shown, no error" "$D/expMode" "$D/scrMode"
 	printf '%s\n' 'ann was kicked from #chat by bob [bye]' > "$D/expKick"; grep -oE "ann was kicked from #chat by bob \[bye\]|$errs" "$D/screenChat" > "$D/scrKick"
