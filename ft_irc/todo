@@ -1,31 +1,9 @@
->> read topic in gpt
-
 >> did we remove all broadcasts??
+
+>> take note of how all commands are parsed for eval - patterns in numbers. >> Need to nuderstand all the commands used e.g. what is 421, 302...
 
 >> Why are do some sent messages have numerical codes and others not???
 
 >> integrate code viewer : gitnexus + gitdiagram both should be incoproated to the flow
 
->> incorporate nvim into the workflow
-
 >> are we returning false or true or err ? Is it consistent??? (e.g. flushout returns false ...But I recall seing other functions returning true or err - note: sota is 1 usually e.g. int main)
-
->> Claude usage and difficulty level understand your plan (see gpt)
-
->> take note of how all commands are parsed for eval
-
->> Need to nuderstand all the commands used e.g. what is 421, 302...
-
->> Have persistent tests (along the feature tests)
-	nc should be used 3al akid
-
-e.g.
-Implement IRC PING.
-
-Acceptance criteria:
-- three or more nc clients can communicate correctly using the server
-- Message sent by nc client should be received by other connected clients
-- All messages received wehther by client or by server should be coherent
-
-Write automated tests covering these criteria.
-Run all tests and fix failures before finishing.
