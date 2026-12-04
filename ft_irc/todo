@@ -1,9 +1,0 @@
->> did we remove all broadcasts??
-
->> take note of how all commands are parsed for eval - patterns in numbers. >> Need to nuderstand all the commands used e.g. what is 421, 302...
-
->> Why are do some sent messages have numerical codes and others not???
-
->> integrate code viewer : gitnexus + gitdiagram both should be incoproated to the flow
-
->> are we returning false or true or err ? Is it consistent??? (e.g. flushout returns false ...But I recall seing other functions returning true or err - note: sota is 1 usually e.g. int main)

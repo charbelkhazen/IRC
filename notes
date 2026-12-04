@@ -1,98 +1,349 @@
-why servers
-Discovery: Clients don't need to know one another's IP addresses.
-????NAT traversal: Clients can usually make outbound connections to a server without needing publicly reachable listening ports????
-Channels: The server manages membership and distributes messages.
-Permissions: The server enforces channel operators, bans, invitations, etc.
-
-------------
-Important:
-recv returns 0 if connection is closed
-(-1 err, bytes receives for bytes received)
-return value of recv can be used for loop control
+- each process can have up to a certain number of fds
+  if you reach limit in server ps, then you start getting error on accept() syscall
 
 
-If you send more than the set number of bytes in recv
-You will STILL receive everything 
-but in chunks up to size <number of bytes set in recv>
-One after the other
+- Template for defining my prompts
 
+Implement ...
 
-listen(socketfd, 20) does not mean "20 clients". The 20 is the size of the backlog queue: how many connections the kernel will finish handshaking and hold for you before you call accept(). You can serve far more than 20 clients in total.
+Acceptance criteria:
+- ...
+- ...
+...
 
-client vs server:
-key:Practically "server": MANY (or 1) clients connect to it
-    In terms of code: "server" differs from client in connection (one listens the other connects)
-
-!!the distinction is merely relevant in the context of establishing a CONNECTION!!!
-beyond the connection both are the same
-The simplest definition:
-- Server: Waits for incoming connections (listen() → accept()). - Client: Initiates a connection (connect()).
-Once the connection is established, both are equal in terms of TCP communication: either can send() and recv().
-TCP itself doesn't care which side performs the application's core logic.
-
-!!!OTHER RELEVANT DISTINCTION!!
-A server is usually a program on which 1 OR MORE clients connect
-this is why the server choose its IP/port, but the client doesn't
-The server needs a known, reachable address so clients know where to connect.
-The client doesn't generally need a predetermined port because nobody needs to know it beforehand.
-WE DON'T REALLY CARE ABOUT CLIENT'S IP BCZ WE DONT CONNECT TO IT (THIS IS WHY SYSCALLS FOR CLIENT DOESNT REQUIRE MANUAL BINDING)
-
-NOTE BTW:Servers can also let the OS choose their port using bind() with port 0.
-Clients can explicitly select their local IP and port using bind() before connect().
+Write automated tests covering these criteria.
+Run all tests and fix failures before finishing
 
 
 
+- Atomicity and Volatility in signal handling
 
-curl ifconfig.me -> get the public ip of router
+volatile prevents certain compiler optimizations
+
+Consider:
+
+int running = 1;
+
+while (running)
+{
+    // Do nothing
+}
+
+The compiler might optimize this into:
+
+if (running)
+    while (true) {}
+
+Now consider:
+
+volatile int running = 1;
+
+while (running)
+{
+    // Do nothing
+}
+
+volatile forces the compiler to actually read running on every iteration
+
+sig_atomic_t prevents interrupted accesses
+
+Imagine a hypothetical machine where a 64-bit integer requires two 32-bit operations.
+
+volatile long long counter = 0;
+
+Suppose the main program updates:
+counter = 0x0000000100000000LL;
+
+The update might happen in two steps:
+
+Main program:
+1. Write lower 32 bits
+2. Write upper 32 bits
+
+If a signal arrives between these writes, its handler could read a partially updated counter
+
+Atomicity prevents this.
+
+- extern keyword
+extern int shared_score; means Declared here, defined elsewhere
 
 
-Chain tcp vs udp:
-TCP Server
-getaddrinfo() → socket() → bind() → listen() → accept() → send()/recv() → close()
-TCP Client
-getaddrinfo() → socket() → connect() → send()/recv() → close()
+- CAP is a command used by client immediately after connecting to the server. The client uses it to discover and request optional server features.
 
-UDP Server
-getaddrinfo() → socket() → bind() → recvfrom()/sendto() → close()
-UDP Client
-getaddrinfo() → socket() → sendto()/recvfrom() → close()
+e.g CAP LS 302
+CAP: IRC command.
+LS: Subcommand asking the server to list supported capabilities.
+302: Requested capability-negotiation protocol version (3.2), not a numeric reply code.
+The server responds with a list of available capabilities, which the client may then request using CAP REQ.
+or server can announce no capabilities. irssi then sends CAP END and goes on with registration.
 
 
-what happens when I connect from 4Gb in mobile to the server:
+- weird pointer to function syntax:
+### **1. Without**`typedef`
 
-on other machine (mobile) there should be some routing table, through which kernel routing lookup happens
-And there should be some sort of interface (the 4g network interface) for destinations matching default (0.0.0.0/0 network)
-The destination matches (default) via 4g network interface (wifi card interface)
-it gets lost afer this - i.e. send() works but package gets lost in the process of finding destination
-After the phone: every router on the path does the same lookup your kernel just did, looking for the longest matching prefix in its own routing table. Here's where it goes wrong:
-- Internet routers have no route for 192.168.0.0/16. Private ranges are never advertised between networks, and many routers drop packets to these "bogon" destinations outright. So the SYN gets dropped or sent back with an ICMP "unreachable".
-- Or the carrier routes it inside its own network. Carriers often use private ranges internally, so 192.168.10.173 could match something on their side. That would be some other machine, not yours.
+void (Server::*handler)(Client &, const Message &);
+
+Declares `handler` as a variable holding a pointer to a `Server` member function.
+
+### **2. With**`typedef`
+
+typedef void (Server::*Handler)(Client &, const Message &);
+
+Handler handler;
+
+- `typedef` creates a **type alias** called `Handler`.
+- `Handler handler;` declares a variable of that type.
+
+### **3. Simpler example**
+
+// Without typedef
+int *ptr;
+
+// With typedef
+typedef int* IntPtr;
+IntPtr ptr;
+
+- Static member:
+A static member belongs to the class itself, whereas a non-static member belongs to each individual object (instance).
+
+class Player {
+public:
+    static int totalPlayers; // Shared by ALL players
+    int score;               // Each player has its own
+};
+
+int Player::totalPlayers = 0;
+
+int main() {
+    Player a, b;
+
+    a.score = 10;
+    b.score = 20;
+
+    Player::totalPlayers = 2;
+}
+
+- Why use sweep and not kill directly the concerned fd
+
+first here is the disconnect function we previously used:
+void Server::disconnectClient(int fd)
+{
+        _clients.erase(fd);                  // frees the Client that c refers to
+        close(fd);
+}
+it cleanly removes from map the client in question
 
 
-How to connect on the internet:
-key: either using router setting (leveraging router's public ip). or using tunneling (server relay)
+How it looked before step 8 (commit ea636d4^, all in run())
 
-Issue you want to connect to server on your host
-You cannot because even if server listens on wlan's ip, the wlan ip is a PRIVATE NETWORK IP, cannot be reached
-(this is explained above)
-So what do you do:
-1 - optimally:
-You use a "tunnel": Your PC opens an outgoing connection to a PUBLIC RELAY SERVER, which needs no router access. 
-e.g. of public relay servers : ngrok / bore (bore is minimalistic)
-How it works
-tcp communication between server and some remote server (public relay server)
-e.g.
-server listens on localhost 1024
-you then write 
-bore local 1024 --to bore.pub
-and get some port number
-so bore server is listening on bore.pub:port (with bore.pub being the domain)
-the client connects to the listening bore:e.g. nc bore.pub <givenport>
-(!!If dns resolution fails on "bore.pub" go get its ip using nslookup bore.pub)
-Here bore is a server on which you can connect (public router)
+std::map<int, Client>::iterator it = _clients.find(fd);
+if (it == _clients.end()) continue;              // already dropped this round
 
-2- suboptimal solution:
-You change router settings - port forwarding
-The router has both public and private network ip
-YOu can map its public ip/port to your ip/port
-and let client call the public router ip/port
+if (POLLIN) {
+        n = recv(...);
+        if (n > 0) {
+                it->second.inbuf.append(buf, n);
+                while (extractLine(it->second.inbuf, line))
+                        broadcast(fd, line);                 // lines were only relayed: nobody disconnects here
+        }
+        else if (n == 0 || real error) { disconnectClient(fd); continue; }   // erase + close NOW
+}
+else if (POLLHUP | POLLERR)        { disconnectClient(fd); continue; }
+if (POLLOUT && !flushOutbuf(it->second, fd)) { disconnectClient(fd); continue; }
+
+That code was correct: every immediate erase was followed by continue, so it was never used after it.
+
+BUT WE WERE ANTICIPATING A LATENT ISSUE:
+
+In step 9/12, broadcast(fd, line) was going to become dispatch(c, line). Commands like QUIT end the client from inside the line loop, and there is no continue there. To show this, we injected a simulated QUIT into a throwaway copy of the code:
+
+while (extractLine(it->second.inbuf, line)) {
+        broadcast(fd, line);
+        if (line == "BYE") disconnectClient(fd);     // erase while the loop is still running
+}                                                // next check: extractLine reads it->second.inbuf → freed
+
+How step 8 solved it (ea636d4)
+
+struct Client { Client() : dead(false) {} ... bool dead; };
+
+if (it == _clients.end() || it->second.dead) continue;   // skip clients marked dead this round
+... disconnectClient(fd)  →  it->second.dead = true;      // in all 3 places, continue kept
+
+for (each pfd) { ... }
+sweep();      // after the round: collect dead fds, then disconnectClient each one (erase + close)
+
+
+- why setting client to dead is not enough in password handler
+
+If handlePass set dead = true, the ERROR would never be sent, because flushBufOut() is guarded by a dead check
+
+also you can't move the flushBufOut outside of the POLLOUT section : You cannot flush out inside of the password handler because there might be the edge case of a failure if pollout is not set, you'll end up sending partly or not sending the error message on edge cases (busy send kernel buffer)
+
+- General Mental Model for code logic
+
+while() {
+    build pfds set all 
+    poll()
+    accept if pollin and server fd and resgister as new client
+    if client pollin -> client has sent sometihng -> call recv() once, then for each line found -> dispatch
+    if pollout and client -> flush buf
+    sweep()
+}
+
+- TCP protocol's RST and FIN
+
+close(fd) of some socket when kernel's recv socket is not fully empty triggers a RST instead of FIN message in the tcp protocol
+
+note: It's important to note that there is a recv kernel buffer per clientfd in the server
+and It's important to note that there is a send kernel buffer per clientfd in the server
+NOT JUST ONE BUFFER FOR ALL CLIENTS
+
+
+- Closing a TCP connection can destroy the data you just sent.
+When a program calls close(), the other side normally gets everything that was sent, then a clean "end" (FIN).
+But if the other side sends something after that (or data is left unread when close() runs), the kernel answers with a reset (RST). A reset tells the other side "this connection was aborted", and it may throw away data it hadn't read yet, like our ERROR.
+
+The general lesson: "send a goodbye, then close" is not guaranteed delivery. Robust servers do a lingering close: stop sending, keep reading for a short while, then close. You'll meet this again in any network project (HTTP servers, webserv, etc.).
+
+
+- Mutation testing
+
+A mutation is a version of code that is wrong, it is used againt suite to make sure test suite fails for the introduced bug, otherwise tests are not good enough
+
+Mutation testing is a technique used to evaluate the quality of your tests by deliberately introducing small bugs into your code and checking whether your tests detect them.
+
+Concrete example
+
+1. Original code
+
+bool isAdult(int age) { return age >= 18; }
+
+2. Existing tests
+
+assert(isAdult(20) == true);
+assert(isAdult(15) == false);
+
+Both tests pass.
+
+3. Introduce a mutation (intentional bug)
+
+bool isAdult(int age) { return age > 18; }
+
+4. Run the tests again
+
+Both tests still pass, despite the code being incorrect.
+
+This means the mutation survived, exposing a weakness in our tests.
+
+5. Improve the tests
+
+assert(isAdult(18) == true);
+
+Now the mutated code fails the test. The mutation is killed
+
+The original code is restored.
+
+Key terminology
+
+- **Mutant:** a deliberately modified version of the code.
+- **Killed mutant:** a mutation detected by the tests.
+- **Surviving mutant:** a mutation not detected by the tests.
+
+**Unit testing tests your code. Mutation testing tests your tests.**
+
+
+
+- Tests internals - tests and checks
+
+A test could contain different checks e.g.
+
+void test_isAdult() {
+    assert(isAdult(18) == true);
+    assert(isAdult(17) == false);
+    assert(isAdult(25) == true);
+}
+
+
+- Real IRC implementation messages
+On registration: the new user gets 001 (Welcome), sent only to them. Nobody else is told someone connected.
+On departure: a registered user's QUIT goes only to users who share a channel with them (steps 18 and 21), never to everyone.
+
+
+- Reasoning about : client sending PASS wrong + CAP LS once
+
+so here is a mental image of what the code logic does
+
+while() {
+    build pfds set all 
+    poll()
+    accept if pollin and server fd and resgister as new client
+    if client pollin -> client has sent sometihng -> call recv() once, then for each line found -> dispatch
+    if pollout and client -> flush buf
+    sweep()
+}
+
+upon receiving the pass wrong + cap ls once
+
+if client pollin -> recv -> empty from recv kernel bufffer to your buffer -> dispatch for each line: first dispatch -> pass command handled -> set closing , second dispatch will fail because closing is set. No issues however...All good
+
+Issue is when not both lines are received together; resulting in a non empty recv kernel buffer at close()
+
+two scenarios:
+
+- The CAP arrives late, but before close(). That was the old bug: a closing client was no longer read, so the CAP stayed in the kernel buffer and close() sent a reset. It's fixed now: we keep reading closing clients, so that CAP gets recv'd and the buffer is empty at close().
+
+- The CAP arrives after close(). This is the remaining case. The buffer was empty when we closed (a clean FIN), but then the CAP lands on a socket that no longer exists, and the kernel answers it with a reset. If the client hasn't printed the ERROR yet, it drops it.
+
+to solve the pending issue:
+The textbook version uses shutdown(), which the subject forbids.
+I choose thus to keep it neglected as its a rare case + too extreme for 42's IRC
+
+
+
+- CAP OVERVIEW AND WORKFLOW
+
+C: CAP LS 302 (ya server, list your capabilities)
+C: NICK bob
+C: USER bob 0 * :Bob
+S: :irc.example.net CAP * LS :multi-prefix server-time (here, multi-prefix and server-time are 2 server capabilities)
+
+C: CAP REQ :multi-prefix server-time (here client is requiring to turn on the listed capabilities)
+S: :irc.example.net CAP * ACK :multi-prefix server-time
+
+C: CAP END (mandatory if you wrote cap ls)
+S: :irc.example.net 001 bob :Welcome to the IRC Network, bob!
+
+- ORDER OF COMMANDS
+
+CAP LS 302
+PASS <password>            (optional)
+NICK <nickname>
+USER <username> 0 * :<realname>
+CAP REQ :<capabilities>    (after server replies with CAP * LS)
+... SASL AUTHENTICATE ...  (optional, after CAP * ACK)
+CAP END
+
+password comes before nick and user
+
+- JOIN
+
+there is a difference between
+
+"JOIN #CHANNLE" command and "JOIN :"
+
+first is used to join channel after registration (cannot be done before)
+and JOIN : is used as a test by client - forces server to reply with an error - does not require registration, it proves server is await and still waiting for registration
+
+here is how they are ordered
+CAP LS 302
+JOIN :                     (optional irssi probe; server rejects with 451 to prove it's awake)
+PASS <password>            (optional; must come before NICK and USER)
+NICK <nickname>
+USER <username> 0 * :<realname>
+CAP REQ :<capabilities>    (after server replies with CAP * LS)
+... SASL AUTHENTICATE ...  (optional; after CAP * ACK, before CAP END)
+CAP END                    (unpauses login; server now sends 001–004 + MOTD/422)
+JOIN <#channel>            (real join; must come AFTER 001 Welcome)
+
+- PRIVMSG vs NOTICE
+The key difference is that PRIVMSG can trigger automatic responses (like away messages or bot commands), whereas clients and bots must never send an auto-reply to a NOTICE to prevent infinite loops. Because of this, PRIVMSG is used for regular chat and DMs (often opening a new tab), while NOTICE is used for alerts, server messages, and bot output (typically shown inline in your active window).

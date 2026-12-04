@@ -1,5 +1,5 @@
 #!/bin/bash
-# Multi-client nc tests for ircserv (run from ft_irc/: bash tests/chat_test.sh)
+# Multi-client nc tests for ircserv (run from the repo root: bash tests/chat_test.sh)
 # Each nc client reads its input from a fifo and writes what it receives to a file.
 # Client output is compared exactly: every line the server sends ends with \r\n.
 
