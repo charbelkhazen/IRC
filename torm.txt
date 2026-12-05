@@ -1,0 +1,10 @@
+notes
+notes_test_12
+todo
+tmp_subject
+subject
+ROADMAP.md
+CLAUDE.md
+evaluationsheet.txt
+project_guidelines.md
+torm.txt
